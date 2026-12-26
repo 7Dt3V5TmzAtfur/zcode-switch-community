@@ -1124,6 +1124,37 @@ async fn set_behavior(
 }
 
 #[tauri::command]
+async fn set_claim_schedule(
+    app: AppHandle,
+    enabled: Option<bool>,
+    weekday: Option<u8>,
+    time: Option<String>,
+) -> Result<(), String> {
+    let _guard = store_guard();
+    let paths = Paths::detect();
+    let mut s = load_settings(&paths);
+    if let Some(v) = enabled {
+        s.scheduled_claim_enabled = Some(v);
+    }
+    if let Some(day) = weekday {
+        if day > 6 {
+            return Err(i18n::tr("err.schedule.weekday"));
+        }
+        s.scheduled_claim_weekday = Some(day);
+    }
+    if let Some(value) = time {
+        let value = value.trim();
+        if !store::valid_claim_time(value) {
+            return Err(i18n::tr("err.schedule.time"));
+        }
+        s.scheduled_claim_time = Some(value.to_string());
+    }
+    let r = save_settings(&paths, &s);
+    let _ = app.emit("state-changed", ());
+    r
+}
+
+#[tauri::command]
 async fn set_language(app: AppHandle, lang: String) -> Result<(), String> {
     let l = i18n::Lang::parse(&lang)
         .ok_or_else(|| i18n::trf("err.lang.unknown", &[("lang", &lang)]))?;
@@ -1579,6 +1610,7 @@ pub fn run() {
             set_auth_proxy,
             kill_zcode,
             set_behavior,
+            set_claim_schedule,
             set_keepalive,
             set_language,
             autostart_status,

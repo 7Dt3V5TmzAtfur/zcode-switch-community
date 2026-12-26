@@ -2,8 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { esc, toast, openPwModal, openMenu, installDelegation, dismissSplash } from "./ui.js";
 import { ic } from "./icons.js";
-import { init, t, lang, stripErr } from "./i18n.js";
+import { init, t, lang, localeTag, stripErr } from "./i18n.js";
 import { bindUpdateProgress, checkAppUpdate, confirmAndInstall } from "./update.js";
+import { nextOccurrence, parseTime } from "./claim-schedule.js";
 
 const $app = document.getElementById("app");
 const isMac = /Macintosh|MacIntel/.test(navigator.userAgent);
@@ -97,6 +98,33 @@ const actions = {
       });
       await refresh(); render();
       toast(t("s.savedToast"));
+    });
+  },
+
+  async toggleScheduledClaim() {
+    await guard(async () => {
+      await invoke("set_claim_schedule", {
+        enabled: !state.scheduled_claim_enabled,
+        weekday: null,
+        time: null,
+      });
+      await refresh(); render();
+      toast(state.scheduled_claim_enabled ? t("s.schedOn") : t("s.schedOff"));
+    });
+  },
+
+  async saveSchedule() {
+    const weekday = Number(document.querySelector(".sched-weekday")?.value);
+    const time = (document.querySelector(".sched-time")?.value || "").trim();
+    if (!parseTime(time)) { toast(t("s.schedInvalid"), "err"); return; }
+    await guard(async () => {
+      await invoke("set_claim_schedule", {
+        enabled: state.scheduled_claim_enabled,
+        weekday,
+        time,
+      });
+      await refresh(); render();
+      toast(t("s.schedSaved"));
     });
   },
 
@@ -268,6 +296,22 @@ const langSeg = (cur) => `
     </div>
   </div>`;
 
+const weekdayName = (day) => new Intl.DateTimeFormat(localeTag(), { weekday: "long" })
+  .format(new Date(2024, 0, 7 + day)); // 2024-01-07 is Sunday
+const weekdayOptions = (selected) => [0, 1, 2, 3, 4, 5, 6]
+  .map((day) => `<option value="${day}"${day === selected ? " selected" : ""}>${weekdayName(day)}</option>`)
+  .join("");
+
+function schedHint(s) {
+  if (!s.scheduled_claim_enabled) return t("s.schedOffHint");
+  const at = nextOccurrence(Date.now(), s.scheduled_claim_weekday ?? 5, s.scheduled_claim_time || "21:00");
+  if (at == null) return t("s.schedInvalid");
+  const when = new Date(at).toLocaleString(localeTag(), {
+    weekday: "short", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+  return t("s.schedNext", { time: when });
+}
+
 function render() {
   if (!state) {
     $app.innerHTML = `<div class="loading">${t("q.loading")}</div>`;
@@ -287,6 +331,19 @@ function render() {
         ${toggle(s.launch_after_switch, "actions.toggleBehavior('launch')", t("s.launchAfter"), t("s.launchAfterDesc"))}
         ${toggle(s.close_to_tray, "actions.toggleBehavior('tray')", t("s.closeTray"), t("s.closeTrayDesc"))}
         ${toggle(s.hot_switch, "actions.toggleBehavior('hot')", t("s.hotSwitch"), t("s.hotSwitchDesc"))}
+      </div>
+      <div class="set-label">${t("s.schedLabel")}</div>
+      <div class="set-group">
+        ${toggle(s.scheduled_claim_enabled, "actions.toggleScheduledClaim()", t("s.schedToggle"), t("s.schedDesc"))}
+        <div class="path-line sched-line">
+          <select class="sched-weekday" aria-label="${t("s.schedWeekday")}" ${s.scheduled_claim_enabled ? "" : "disabled"}>
+            ${weekdayOptions(s.scheduled_claim_weekday ?? 5)}
+          </select>
+          <input class="sched-time" type="time" value="${esc(s.scheduled_claim_time || "21:00")}"
+            aria-label="${t("s.schedTime")}" ${s.scheduled_claim_enabled ? "" : "disabled"} />
+          <button class="btn-ghost" click="actions.saveSchedule()" ${s.scheduled_claim_enabled ? "" : "disabled"}>${t("common.save")}</button>
+        </div>
+        <div class="hint">${esc(schedHint(s))}</div>
       </div>
       <div class="set-label">${t("s.authLabel")}</div>
       <div class="set-group">

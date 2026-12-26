@@ -6,6 +6,7 @@ import { init, t, has, lang, localeTag, stripErr } from "./i18n.js";
 import { bindUpdateProgress, checkAppUpdate, confirmAndInstall } from "./update.js";
 import { createRequestQueue } from "./request-queue.js";
 import { createAutoClaimScheduler } from "./auto-claim-scheduler.js";
+import { createScheduledClaim } from "./claim-schedule.js";
 import { createClaimResultWaiter } from "./claim-result.js";
 
 const $app = document.getElementById("app");
@@ -80,6 +81,7 @@ async function refresh() {
   state = await invoke("get_state");
   if (state?.language) init(state.language);
   autoClaimScheduler.setEnabled(!!state?.auto_claim);
+  configureScheduledClaim();
   if (!state?.auto_claim) autoAbortRequested = true;
   gw = await invoke("gateway_status").catch(() => null);
 }
@@ -192,6 +194,11 @@ const accountName = (id) => (state?.accounts || []).find((a) => a.id === id)?.na
 
 function autoPillTitle(s) {
   const bits = [t("btn.autoClaimTitle")];
+  if (s.scheduled_claim_enabled) {
+    const weekday = new Intl.DateTimeFormat(localeTag(), { weekday: "short" })
+      .format(new Date(2024, 0, 7 + (s.scheduled_claim_weekday ?? 5)));
+    bits.push(t("m.schedPill", { time: `${weekday} ${s.scheduled_claim_time || "21:00"}` }));
+  }
   if (autoClaimRunning) bits.push(t(s.auto_claim ? "m.autoClaimRound" : "m.autoClaimStopping"));
   if (lastAutoRound) {
     const d = new Date(lastAutoRound.at);
@@ -700,9 +707,11 @@ function autoClaimCooldownFor(r) {
   return now + AUTO_CLAIM_INTERVAL_MS;
 }
 
-async function autoClaimTick() {
-  if (!state?.auto_claim || autoClaimRunning) return;
-  if (claimActive || claimAllRunning || refreshClaim.running) return;
+async function autoClaimTick(options = {}) {
+  const scheduled = !!options.scheduled;
+  const active = () => scheduled || !!state?.auto_claim;
+  if (!active() || autoClaimRunning) return { claimed: 0, plans: 0, skipped: 0 };
+  if (claimActive || claimAllRunning || refreshClaim.running) return { claimed: 0, plans: 0, skipped: 0 };
   const ids = (state.accounts || [])
     .map((a) => a.id)
     .filter((id) => (autoClaimCooldown[id] ?? 0) <= Date.now());
@@ -710,14 +719,14 @@ async function autoClaimTick() {
     if ((state.accounts || []).some((a) => (claimable[a.id]?.plans || []).length > 0)) {
       lastAutoRound = { at: Date.now(), claimed: 0, skipped: 0, cooldownAll: true };
     }
-    return;
+    return { claimed: 0, plans: 0, skipped: 0 };
   }
   autoClaimRunning = true; claimActive = true; autoAbortRequested = false;
-  let roundClaimed = 0, roundSkipped = 0;
+  let roundClaimed = 0, roundSkipped = 0, plansSeen = 0;
   if (!uiLocked()) render();
   try {
     for (const id of ids) {
-      if (!state?.auto_claim || autoAbortRequested) break;
+      if (!active() || autoAbortRequested) break;
       if (!(state.accounts || []).some((a) => a.id === id)) continue;
       let gotAny = false;
       claimable[id] = { ...(claimable[id] || {}), busy: true };
@@ -729,11 +738,12 @@ async function autoClaimTick() {
         roundSkipped++;
         continue;
       }
+      plansSeen += (claimable[id]?.plans || []).length;
       if (!uiLocked()) render();
       let attempts = 0;
       let progressed = true;
       while (progressed && attempts < AUTO_CLAIM_PER_ACCOUNT_CAP) {
-        if (autoAbortRequested || !state?.auto_claim) break;
+        if (autoAbortRequested || !active()) break;
         attempts++;
         progressed = false;
         const plan = claimable[id]?.plans?.[0];
@@ -764,9 +774,32 @@ async function autoClaimTick() {
     }
   } finally {
     autoClaimRunning = false; claimActive = false;
-    if (state?.auto_claim) lastAutoRound = { at: Date.now(), claimed: roundClaimed, skipped: roundSkipped };
+    if (state?.auto_claim || scheduled) lastAutoRound = { at: Date.now(), claimed: roundClaimed, skipped: roundSkipped, scheduled };
     if (!uiLocked()) render();
   }
+  return { claimed: roundClaimed, plans: plansSeen, skipped: roundSkipped };
+}
+
+async function scheduledClaimRound(attempt = 0) {
+  if (attempt === 0) toast(t("m.schedClaimStart"), "ok", t("m.schedClaimStartDetail"));
+  const result = await autoClaimTick({ scheduled: true });
+  if (result.claimed > 0) toast(t("m.schedClaimDone", { n: result.claimed }), "ok");
+  else if (result.plans > 0) toast(t("m.schedClaimManual"), "warn");
+  return result;
+}
+
+const scheduledClaimScheduler = createScheduledClaim({
+  runRound: scheduledClaimRound,
+  isBusy: () => busy || autoToggleBusy || claimActive || claimAllRunning || refreshClaim.running || autoClaimRunning,
+  onError: (e) => toast(stripErr(e), "err"),
+});
+
+function configureScheduledClaim() {
+  scheduledClaimScheduler.configure({
+    enabled: !!state?.scheduled_claim_enabled,
+    weekday: state?.scheduled_claim_weekday ?? 5,
+    time: state?.scheduled_claim_time || "21:00",
+  });
 }
 
 const autoClaimScheduler = createAutoClaimScheduler({
@@ -1701,6 +1734,7 @@ async function sweepTick() {
         state = s;
         if (s?.language) init(s.language);
         autoClaimScheduler.setEnabled(!!s?.auto_claim);
+        configureScheduledClaim();
         if (!s?.auto_claim) autoAbortRequested = true;
         enrollAccounts();
         if (!uiLocked()) render();

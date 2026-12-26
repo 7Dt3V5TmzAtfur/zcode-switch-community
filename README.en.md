@@ -25,7 +25,7 @@ The installers are unsigned: on Windows choose "More info → Run anyway" in Sma
 - **Save / switch accounts**: one-click login switching; the current login is auto-preserved before any switch — accounts are never lost; ZCode's native device identity and monitoring session are preserved, and the remote-control relay key survives switches
 - **Add accounts (sign in with the system default browser)**: complete OAuth for a new account in your system default browser (BigModel / z.ai entries), or copy the authorization link to another browser; the current login is never touched
 - **Quota display**: inline plan quota and reset time per account row, multi-plan grouping
-- **Claim promotions**: one-click claim for eligible promotions; "Auto claim" toggle (off by default) checks and claims periodically — manual actions take priority
+- **Claim promotions**: one-click claim for eligible promotions; "Auto claim" (off by default) checks and claims periodically — manual actions take priority. A weekly schedule (e.g. Friday 21:00) can grab ZCODE WEEKEND BUILD automatically, retrying for 10 minutes after the slot
 - **Local aggregate gateway**: schedules a multi-account quota pool and exposes an Anthropic / OpenAI dual-protocol reverse proxy (`/v1/messages`, `/v1/chat/completions`, `/v1/models`); enable it and set the port/key in Settings
 - **Encrypted import / export**: `.zsb` bundle, PBKDF2(100k) + AES-256-GCM password encryption
 - **Bilingual UI (中文 / English)**: one-click switch in Settings — main window, tray, error messages and CLI output all covered; first run follows your OS language

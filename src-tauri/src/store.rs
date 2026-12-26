@@ -200,6 +200,13 @@ pub struct Settings {
     pub language: Option<String>,
     #[serde(default)]
     pub auto_claim: Option<bool>,
+    // 每周定时领取（默认关；本地时区）
+    #[serde(default)]
+    pub scheduled_claim_enabled: Option<bool>,
+    #[serde(default)]
+    pub scheduled_claim_weekday: Option<u8>,
+    #[serde(default)]
+    pub scheduled_claim_time: Option<String>,
     #[serde(default)]
     pub keepalive_enabled: Option<bool>,
     // 聚合网关（默认关；key 为空时网关拒绝一切请求）
@@ -228,6 +235,20 @@ impl Settings {
     pub fn auto_claim(&self) -> bool {
         self.auto_claim.unwrap_or(false)
     }
+    pub fn scheduled_claim_enabled(&self) -> bool {
+        self.scheduled_claim_enabled.unwrap_or(false)
+    }
+    pub fn scheduled_claim_weekday(&self) -> u8 {
+        self.scheduled_claim_weekday
+            .filter(|day| *day <= 6)
+            .unwrap_or(5) // Friday
+    }
+    pub fn scheduled_claim_time(&self) -> &str {
+        match self.scheduled_claim_time.as_deref() {
+            Some(value) if valid_claim_time(value) => value,
+            _ => "21:00",
+        }
+    }
     pub fn gateway_enabled(&self) -> bool {
         self.gateway_enabled.unwrap_or(false)
     }
@@ -242,6 +263,53 @@ impl Settings {
                 .filter(|s| !s.is_empty())
         } else {
             None
+        }
+    }
+}
+
+/// HH:MM in 24-hour local time.
+pub(crate) fn valid_claim_time(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 5 || bytes[2] != b':' {
+        return false;
+    }
+    if !bytes[0..2].iter().all(|b| b.is_ascii_digit())
+        || !bytes[3..5].iter().all(|b| b.is_ascii_digit())
+    {
+        return false;
+    }
+    let hours = (bytes[0] - b'0') * 10 + (bytes[1] - b'0');
+    let minutes = (bytes[3] - b'0') * 10 + (bytes[4] - b'0');
+    hours <= 23 && minutes <= 59
+}
+
+#[cfg(test)]
+mod scheduled_claim_settings_tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_friday_2100_and_invalid_values_fall_back() {
+        let defaults = Settings::default();
+        assert!(!defaults.scheduled_claim_enabled());
+        assert_eq!(defaults.scheduled_claim_weekday(), 5);
+        assert_eq!(defaults.scheduled_claim_time(), "21:00");
+
+        let invalid = Settings {
+            scheduled_claim_weekday: Some(9),
+            scheduled_claim_time: Some("25:00".into()),
+            ..Default::default()
+        };
+        assert_eq!(invalid.scheduled_claim_weekday(), 5);
+        assert_eq!(invalid.scheduled_claim_time(), "21:00");
+    }
+
+    #[test]
+    fn valid_claim_time_accepts_24h_hh_mm_only() {
+        for ok in ["00:00", "09:05", "21:00", "23:59"] {
+            assert!(valid_claim_time(ok), "{ok}");
+        }
+        for bad in ["24:00", "9:00", "21:0", "21:60", "2100", "", "ab:cd"] {
+            assert!(!valid_claim_time(bad), "{bad}");
         }
     }
 }
@@ -284,6 +352,9 @@ pub struct AppState {
     pub close_to_tray: bool,
     pub hot_switch: bool,
     pub auto_claim: bool,
+    pub scheduled_claim_enabled: bool,
+    pub scheduled_claim_weekday: u8,
+    pub scheduled_claim_time: String,
     pub auth_proxy_on: bool,
     pub auth_proxy_url: Option<String>,
     pub language: String,
@@ -2383,6 +2454,9 @@ pub fn get_state(paths: &Paths) -> Result<AppState, String> {
         close_to_tray: settings.close_to_tray(),
         hot_switch: settings.hot_switch(),
         auto_claim: settings.auto_claim(),
+        scheduled_claim_enabled: settings.scheduled_claim_enabled(),
+        scheduled_claim_weekday: settings.scheduled_claim_weekday(),
+        scheduled_claim_time: settings.scheduled_claim_time().to_string(),
         auth_proxy_on: settings.auth_proxy_on.unwrap_or(false),
         auth_proxy_url: settings.auth_proxy_url.clone(),
         language: crate::i18n::current().as_str().to_string(),

@@ -8,8 +8,9 @@ const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);
 const env = { ...process.env };
 const cargoBin = join(env.CARGO_HOME || join(homedir(), ".cargo"), "bin");
+const pathKey = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH";
 if (existsSync(join(cargoBin, process.platform === "win32" ? "cargo.exe" : "cargo"))) {
-  env.PATH = [env.PATH, cargoBin].filter(Boolean).join(delimiter);
+  env[pathKey] = [env[pathKey], cargoBin].filter(Boolean).join(delimiter);
 }
 // Tauri uses CI=true to skip Finder automation when creating a DMG.
 if (process.platform === "darwin" && ["build", "bundle"].includes(args[0])) {

@@ -649,9 +649,6 @@ async fn oauth_begin(app: AppHandle, provider: String, flow: Option<String>) -> 
             &[("provider", &provider)],
         ));
     }
-    if let Some(w) = app.get_webview_window("login") {
-        let _ = w.close();
-    }
     let flow = flow
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -952,9 +949,6 @@ fn finalize_oauth_result(app: &AppHandle, flow: &str, result: Result<serde_json:
             return;
         }
     }
-    if let Some(w) = app.get_webview_window("login") {
-        let _ = w.close();
-    }
     let payload = match result {
         Ok(mut v) => {
             if let Some(obj) = v.as_object_mut() {
@@ -1145,7 +1139,6 @@ async fn set_language(app: AppHandle, lang: String) -> Result<(), String> {
     for (label, key) in [
         ("settings", "title.settings"),
         ("captcha", "title.captcha"),
-        ("login", "title.login"),
     ] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.set_title(&i18n::tr(key));

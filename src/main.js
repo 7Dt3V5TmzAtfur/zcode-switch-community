@@ -1705,7 +1705,6 @@ async function sweepTick() {
         enrollAccounts();
         if (!uiLocked()) render();
       }).catch(() => {});
-      invoke("get_state").then((s) => { state = s; if (s?.language) init(s.language); enrollAccounts(); if (!uiLocked()) render(); }).catch(() => {});
       invoke("gateway_status").then((v) => { gw = v; if (!uiLocked()) render(); }).catch(() => {});
     }, 5000);
     setInterval(sweepTick, TICK_MS);

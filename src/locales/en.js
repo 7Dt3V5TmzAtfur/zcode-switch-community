@@ -86,7 +86,6 @@ export const en = {
   "m.killYes": "Quit",
   "m.toastKilled": "ZCode closed",
   "m.claimBusy": "Batch claim in progress — wait for it to finish",
-  "m.claimCancelled": "Claim cancelled",
   "m.noClaimable": "No claimable plan for this account",
   "m.claimVerify": "Completing security verification for \"{name}\"…",
   "m.claimVerifyDetail": "Traceless verification usually takes 2–3 seconds",

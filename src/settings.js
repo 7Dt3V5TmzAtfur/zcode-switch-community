@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { esc, toast, openPwModal, openMenu, installDelegation, dismissSplash } from "./ui.js";
 import { ic } from "./icons.js";
 import { init, t, lang, localeTag, stripErr } from "./i18n.js";
@@ -125,6 +125,13 @@ const actions = {
       });
       await refresh(); render();
       toast(t("s.schedSaved"));
+    });
+  },
+
+  async claimNow() {
+    await guard(async () => {
+      await emit("scheduled-claim-now");
+      toast(t("s.schedNowStarted"));
     });
   },
 
@@ -342,6 +349,7 @@ function render() {
           <input class="sched-time" type="time" value="${esc(s.scheduled_claim_time || "21:00")}"
             aria-label="${t("s.schedTime")}" ${s.scheduled_claim_enabled ? "" : "disabled"} />
           <button class="btn-ghost" click="actions.saveSchedule()" ${s.scheduled_claim_enabled ? "" : "disabled"}>${t("common.save")}</button>
+          <button class="btn-ghost" click="actions.claimNow()">${t("s.schedNow")}</button>
         </div>
         <div class="hint">${esc(schedHint(s))}</div>
       </div>

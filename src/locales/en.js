@@ -227,6 +227,8 @@ export const en = {
   "s.schedOn": "Scheduled claim enabled",
   "s.schedOff": "Scheduled claim disabled",
   "s.schedSaved": "Scheduled claim settings saved",
+  "s.schedNow": "Claim now",
+  "s.schedNowStarted": "Claim triggered in the main window",
   "s.schedInvalid": "Time must be HH:MM",
   "s.authLabel": "Sign-in",
   "s.proxyToggle": "Legacy sign-in proxy",

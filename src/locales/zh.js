@@ -227,6 +227,8 @@ export const zh = {
   "s.schedOn": "定时领取已开启",
   "s.schedOff": "定时领取已关闭",
   "s.schedSaved": "定时领取设置已保存",
+  "s.schedNow": "立即领取一次",
+  "s.schedNowStarted": "已在主窗口触发一次领取",
   "s.schedInvalid": "时间格式应为 HH:MM",
   "s.authLabel": "授权登录",
   "s.proxyToggle": "登录代理（旧版）",

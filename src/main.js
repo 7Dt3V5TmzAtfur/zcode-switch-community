@@ -1672,6 +1672,10 @@ listen("state-changed", () => {
   refresh().then(() => { if (!uiLocked()) render(); }).catch(() => {});
 });
 
+listen("scheduled-claim-now", () => {
+  void scheduledClaimScheduler.runNow();
+});
+
 const SWEEP_PERIOD = 5 * 60 * 1000;
 const SWEEP_JITTER = 0.2;
 const TICK_MS = 8000;

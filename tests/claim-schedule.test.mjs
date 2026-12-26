@@ -167,3 +167,23 @@ test('startup inside the recovery window runs the missed slot once', async (t) =
   assert.equal(calls.length, 1);
   assert.equal(h.scheduler.getStatus().nextAt, slot + WEEK_MS);
 });
+
+test('runNow fires once even when the weekly schedule is disabled', async (t) => {
+  const slot = fridayAt(21, 0);
+  const calls = [];
+  const h = makeScheduler(slot - 3600_000, async () => {
+    calls.push(h.now());
+    return { claimed: 1, plans: 1 };
+  });
+  t.after(() => h.scheduler.dispose());
+  h.scheduler.configure({ enabled: false, weekday: 5, time: '21:00' });
+  h.scheduler.runNow();
+  h.scheduler.runNow(); // ignored while the first round is running
+  await h.clock.advance(0);
+  assert.equal(calls.length, 1);
+  assert.equal(h.scheduler.getStatus().nextAt, null);
+  // After the round finishes, another manual click runs again.
+  h.scheduler.runNow();
+  await h.clock.advance(0);
+  assert.equal(calls.length, 2);
+});

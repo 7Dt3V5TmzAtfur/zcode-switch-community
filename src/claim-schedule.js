@@ -118,8 +118,8 @@ export function createScheduledClaim({
     arm(at);
   };
 
-  async function fire(slot) {
-    if (!config.enabled || disposed || running) return;
+  async function fire(slot, force = false) {
+    if ((!config.enabled && !force) || disposed || running) return;
     running = true;
     activeSlot = slot;
     lastResult = null;
@@ -127,7 +127,7 @@ export function createScheduledClaim({
     let attempt = 0;
     emit();
     try {
-      while (!disposed && config.enabled) {
+      while (!disposed && (config.enabled || force)) {
         if (isBusy()) {
           if (now() >= windowEnd) break;
           await sleep(Math.min(busyRetryMs, Math.max(0, windowEnd - now())));
@@ -154,8 +154,16 @@ export function createScheduledClaim({
       emit();
       if (!disposed && config.enabled) {
         scheduleNext(Math.max(now(), slot + 1));
+      } else if (!disposed) {
+        clear();
+        emit();
       }
     }
+  }
+
+  function runNow() {
+    if (disposed || running) return;
+    void fire(now(), true);
   }
 
   function configure(next = {}) {
@@ -205,5 +213,5 @@ export function createScheduledClaim({
     emit();
   }
 
-  return { configure, dispose, getStatus: status };
+  return { configure, dispose, runNow, getStatus: status };
 }

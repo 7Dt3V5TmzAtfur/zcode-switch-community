@@ -32,3 +32,4 @@ nul
 
 __pycache__/
 .tmp/
+.serena/

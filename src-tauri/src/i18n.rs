@@ -1,4 +1,3 @@
-
 use std::sync::RwLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,6 +186,8 @@ const ZH: &[(&str, &str)] = &[
     ("err.quota.bad_resp", "额度接口返回异常"),
     ("err.quota.empty_resp", "额度接口返回为空（网络或 WAF 降级），稍后自动重试"),
     ("err.quota.fail", "额度查询失败"),
+    ("err.gateway.bad_port", "网关端口需在 1024-65535 之间"),
+    ("cli.gateway.usage", "用法: gateway [--on|--off] [--port N] [--key K] [--solver-python P] [--solver-script S]"),
     ("err.quota.no_token", "未找到可用于查询额度的 ZCode token，请先登录或切换账号"),
     ("err.token.expired", "该账号 Token 已过期，请删除后重新登录"),
     ("probe.no_entitlement", "服务端该账号当前没有可用套餐/模型（可能试用已耗尽或被风控），ZCode 里模型列表会为空"),
@@ -370,6 +371,8 @@ const EN: &[(&str, &str)] = &[
     ("err.quota.bad_resp", "Quota API returned an unexpected response"),
     ("err.quota.empty_resp", "Quota API returned empty (network or WAF degradation); retrying later"),
     ("err.quota.fail", "Quota query failed"),
+    ("err.gateway.bad_port", "Gateway port must be 1024-65535"),
+    ("cli.gateway.usage", "Usage: gateway [--on|--off] [--port N] [--key K] [--solver-python P] [--solver-script S]"),
     ("err.quota.no_token", "No usable ZCode token found — log in or switch accounts first"),
     ("err.token.expired", "This account's token has expired — delete it and log in again"),
     ("probe.no_entitlement", "The server reports no usable plan/models for this account (trial exhausted or risk-controlled) — the model list in ZCode will be empty"),
@@ -467,5 +470,5 @@ pub fn code_of(err: &str) -> Option<&str> {
     (!code.is_empty()
         && !code.contains(' ')
         && code.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
-        .then_some(code)
+    .then_some(code)
 }

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { esc, toast, openPwModal, openConfirmModal, openProviderModal, openLoginModal, installDelegation, dismissSplash } from "./ui.js";
+import { esc, toast, openPwModal, openConfirmModal, openProviderModal, openLoginModal, openMenu, closeMenu, installDelegation, dismissSplash } from "./ui.js";
 import { ic } from "./icons.js";
 import { init, t, has, lang, localeTag, stripErr } from "./i18n.js";
 import { bindUpdateProgress, checkAppUpdate, confirmAndInstall } from "./update.js";
@@ -10,6 +10,7 @@ import { createClaimResultWaiter } from "./claim-result.js";
 
 const $app = document.getElementById("app");
 let state = null;
+let gw = null;
 let renaming = null;
 let busy = false;
 let appVer = "";
@@ -28,6 +29,16 @@ let claimAllRunning = false;
 const REFRESH_CLAIM_COOLDOWN_MS = 60_000;
 let refreshClaim = { running: false, done: 0, total: 0, cooldownUntil: 0 };
 let refreshTicker = null;
+
+// ── UI 状态（跨刷新保留：展开/筛选/搜索/排序/面板）─────────────────────────
+const uiState = {
+  search: "",
+  filter: "all",       // all | usable | cooling | exhausted | error | expiring | tier:<code>
+  sort: "recent",      // recent | richDesc | richAsc | expiry | gwHealth | name
+  expanded: new Set(), // 账号 id
+  gwOpen: false,       // 网关监控面板
+};
+let searchDebounce = null;
 
 const AUTO_CLAIM_INTERVAL_MS = 10 * 60 * 1000;
 const AUTO_CLAIM_WAIT_MS = 45_000;
@@ -75,6 +86,7 @@ async function refresh() {
   if (state?.language) init(state.language);
   autoClaimScheduler.setEnabled(!!state?.auto_claim);
   if (!state?.auto_claim) autoAbortRequested = true;
+  gw = await invoke("gateway_status").catch(() => null);
 }
 
 function uiLocked() {
@@ -212,6 +224,14 @@ const actions = {
   },
   async refresh() { await refresh(); render(); },
 
+  async backup() {
+    await guard(async () => {
+      const r = await invoke("create_account_backup");
+      toast(t("m.backupCreated", { count: r.account_count }), "ok");
+      await refresh(); render();
+    });
+  },
+
   async capture() {
     await guard(async () => {
       const r = await invoke("capture_current", { name: null });
@@ -267,6 +287,7 @@ const actions = {
     await guard(async () => {
       await invoke("delete_account", { id });
       toast(t("m.toastDeleted"));
+      uiState.expanded.delete(id);
       await refresh(); render();
     });
   },
@@ -354,6 +375,47 @@ const actions = {
     });
   },
 
+  async toggleGatewayMain() {
+    await guard(async () => {
+      await invoke("gateway_set", { enabled: !state.gateway_enabled, port: null, key: null, regenerateKey: null, solverPython: null, solverScript: null });
+      await refresh(); render();
+      toast(gw?.running ? t("s.gwOnToast", { port: gw.port }) : t("s.gwOffToast"));
+    });
+  },
+
+  async copyGwEndpoint(endpoint) {
+    try {
+      await navigator.clipboard.writeText(endpoint);
+      toast(t("gw.copied"), "ok");
+    } catch { toast(t("gw.copyFail"), "err"); }
+  },
+
+  async toggleGwPanel() { uiState.gwOpen = !uiState.gwOpen; render(); },
+
+  async copyGwConfig() {
+    const endpoint = gw?.running ? `http://127.0.0.1:${gw.port}` : "";
+    if (!endpoint) return;
+    const keyLine = state.gateway_key_set
+      ? "<你在 zcode-switch 设置页设置的访问密钥>"
+      : "<未设置：先在 zcode-switch 设置页生成访问密钥>";
+    const cfg = [
+      "# Anthropic 兼容（Claude Code 等）",
+      `ANTHROPIC_BASE_URL=${endpoint}`,
+      `ANTHROPIC_AUTH_TOKEN=${keyLine}`,
+      "",
+      "# OpenAI 兼容",
+      `OPENAI_BASE_URL=${endpoint}/v1`,
+      `OPENAI_API_KEY=${keyLine}`,
+      "",
+      `# ${t("gw.models")}: ${gwModels().join(", ")}`,
+      `# ${t("gw.localOnly")}`,
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(cfg);
+      toast(t("gw.cfgCopied"), "ok");
+    } catch { toast(t("gw.copyFail"), "err"); }
+  },
+
   async openSettings() {
     try { await invoke("open_settings"); }
     catch (e) { toast(stripErr(e), "err"); }
@@ -378,6 +440,50 @@ const actions = {
   dismissUpdate() {
     updateDismissed = true;
     if (!uiLocked()) render();
+  },
+
+  // ── 列表控件（P1-06）─────────────────────────────────────────────────────
+  setSearch(v) {
+    uiState.search = v;
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => renderPreserveFocus("acct-search"), 160);
+  },
+  setFilter(v) { uiState.filter = v; render(); },
+  setSort(v) { uiState.sort = v; render(); },
+  toggleExpand(id) {
+    if (uiState.expanded.has(id)) uiState.expanded.delete(id);
+    else uiState.expanded.add(id);
+    render();
+  },
+  toggleToolbarMenu(anchorId) {
+    const anchor = document.getElementById(anchorId);
+    if (!anchor) return;
+    const items = [];
+    if ((state?.accounts.length || 0) > 0) {
+      items.push({ label: t("btn.refreshClaim"), icon: "refresh", disabled: refreshClaim.running || claimAllRunning || Date.now() < refreshClaim.cooldownUntil, onclick: () => actions.refreshClaim() });
+    }
+    items.push({ label: t("m.backup"), icon: "export", onclick: () => actions.backup() });
+    items.push("-");
+    if (state?.zcode_running) {
+      items.push({ label: t("btn.killZcode"), icon: "power", danger: true, onclick: () => actions.askKill() });
+    } else {
+      items.push({ label: t("btn.launchZcode"), icon: "play", disabled: !state?.zcode_path_ok, onclick: () => actions.launch() });
+    }
+    openMenu(items, anchor);
+  },
+  openAcctMenu(id, anchorId) {
+    const anchor = document.getElementById(anchorId);
+    if (!anchor) return;
+    const a = state?.accounts.find((x) => x.id === id);
+    if (!a) return;
+    openMenu([
+      { label: t("acct.menu.quota"), icon: "gauge", onclick: () => actions.acctQuota(id) },
+      { label: t("acct.menu.rename"), icon: "pen", onclick: () => actions.rename(id) },
+      { label: t("acct.menu.update"), icon: "refresh", onclick: () => actions.updateFromLive(id) },
+      { label: t("acct.menu.export"), icon: "export", onclick: () => actions.exportOne(id) },
+      "-",
+      { label: t("acct.menu.delete"), icon: "x", danger: true, onclick: () => actions.delete(id) },
+    ], anchor);
   },
 
   acctQuota(id) {
@@ -667,13 +773,18 @@ const autoClaimScheduler = createAutoClaimScheduler({
   onError: (e) => toast(stripErr(e), "err"),
 });
 
+
+// ── 额度条（P1-04 修复：未知额度显示中性空条，不再冒充满额）────────────────
 function quotaBarHtml(pct) {
-  const used = pct == null ? null : Math.min(100, Math.max(0, pct));
+  const unknown = pct == null;
+  const used = unknown ? null : Math.min(100, Math.max(0, pct));
   const remaining = used == null ? null : 100 - used;
   const danger = used != null && used >= 90 ? " danger" : used != null && used >= 70 ? " warn" : "";
-  const txt = remaining == null ? "--" : remaining.toFixed(0) + "%";
-  const txtCls = (remaining ?? 100) >= 58 ? " in-fill" : "";
-  return `<div class="qbar${danger}"><div class="qbar-fill" style="width:${remaining ?? 100}%"></div><span class="qbar-pct${txtCls}">${txt}</span></div>`;
+  const unknownCls = unknown ? " unknown" : "";
+  const txt = unknown ? t("acct.unknownQuota") : remaining.toFixed(0) + "%";
+  const txtCls = !unknown && (remaining ?? 100) >= 58 ? " in-fill" : "";
+  const width = unknown ? 100 : (remaining ?? 100);
+  return `<div class="qbar${danger}${unknownCls}"><div class="qbar-fill" style="width:${width}%"></div><span class="qbar-pct${txtCls}">${esc(txt)}</span></div>`;
 }
 
 function itemKind(it) {
@@ -731,6 +842,7 @@ function balRowHtml(it) {
   </div>`;
 }
 
+// P1-07：套餐徽章按展示名去重，不截断有效套餐信息
 function tierChipHtml(tier, code) {
   const c = String(code || "").toLowerCase();
   const s = String(tier || "").toLowerCase();
@@ -741,16 +853,24 @@ function tierChipHtml(tier, code) {
   else if (c === "start") { label = "Start"; cls = "trial"; }
   else if (c === "trial" || (!c && (s.includes("trial") || String(tier || "").includes("体验")))) { label = t("q.trial"); cls = "trial"; }
   else { label = tier; cls = "other"; }
-  return `<span class="tier-b ${cls}">${esc(label)}</span>`;
+  return { label, cls, html: `<span class="tier-b ${cls}">${esc(label)}</span>` };
 }
 function tierBadgeFor(id) {
   const q = acctQuota[id];
   if (!q?.data) return "";
   const plans = q.data.plans || [];
   const pairs = plans.map((p) => [p.tier, p.tier_code]);
-  const list = (pairs.length ? pairs : q.data.plan_tier ? [[q.data.plan_tier, null]] : []).slice(0, 2);
+  const list = pairs.length ? pairs : q.data.plan_tier ? [[q.data.plan_tier, null]] : [];
   if (!list.length) return `<span class="tier-b free">Free</span>`;
-  return list.map(([tier, code]) => tierChipHtml(tier, code)).join("");
+  const seen = new Set();
+  const chips = [];
+  for (const [tier, code] of list) {
+    const chip = tierChipHtml(tier, code);
+    if (seen.has(chip.label)) continue;
+    seen.add(chip.label);
+    chips.push(chip.html);
+  }
+  return chips.join("");
 }
 
 function grantLabel(plan) {
@@ -824,7 +944,7 @@ function planGroupHtml(p) {
   return `
   <div class="plan-grp">
     <div class="pg-head">
-      ${p.tier ? tierChipHtml(p.tier, p.tier_code) : ""}
+      ${p.tier ? tierChipHtml(p.tier, p.tier_code).html : ""}
       <span class="pg-name" title="${esc(label)}">${esc(label)}</span>
       ${exp ? `<span class="pg-exp${exp.warn ? " warn-line" : ""}" title="${esc(t("q.validUntil", { date: exp.text }))}">${esc(t("q.validUntilShort", { date: exp.text }))}</span>` : ""}
     </div>
@@ -832,6 +952,165 @@ function planGroupHtml(p) {
     ${(p.pending_grants || []).map((g) => `<div class="pg-pending"><span>${esc(g.name)} · ${esc(fmtTokens(g.units))} ${esc(g.unit)}</span><span>${esc(t("q.pendingGrant", { time: g.effective_at }))}</span></div>`).join("")}
     ${!(p.items || []).length && !(p.pending_grants || []).length ? `<span class="aq-loading">${t("q.awaitingBalance")}</span>` : ""}
   </div>`;
+}
+
+// ── 网关状态（P1-08 状态色统一：绿=可用，橙=冷却/耗尽，红=失效，灰=停用）────
+const GW_STATUS_KEY = { active: "gw.status.active", cooling: "gw.status.cooling", exhausted: "gw.status.exhausted", invalid: "gw.status.invalid", disabled: "gw.status.disabled" };
+const GW_STATUS_DOT = { active: "run", cooling: "warn", exhausted: "warn", invalid: "err", disabled: "dim" };
+
+function gwStatusMeta(acc) {
+  const cls = GW_STATUS_DOT[acc.status] || "dim";
+  const cooling = acc.cooling_until > 0 && acc.status === "cooling"
+    ? ` · ${t("gw.coolingLeft", { s: Math.max(1, Math.ceil((acc.cooling_until - Date.now()) / 1000)) })}`
+    : "";
+  const err = acc.last_error && acc.status !== "active"
+    ? ` · <span class="gw-err selectable" title="${esc(acc.last_error)}">${esc(acc.last_error.slice(0, 34))}${acc.last_error.length > 34 ? "…" : ""}</span>`
+    : "";
+  return `<span class="status-dot ${cls}"></span><span>${esc(t(GW_STATUS_KEY[acc.status] || "gw.status.active"))}${esc(cooling)}</span>${err}`;
+}
+
+function gwSlotHtml(acc, enabled) {
+  if (!enabled || !acc) return "";
+  return `<div class="row-gw-line">
+    ${gwStatusMeta(acc)}
+    <span class="gw-sep">·</span>
+    <span>${t("gw.remaining", { n: fmtNum(acc.remaining || 0) })}</span>
+    <span class="gw-sep">·</span>
+    <span>${t("gw.inflight", { n: acc.inflight })}</span>
+    <span class="gw-sep">·</span>
+    <span>${t("gw.okfail", { ok: acc.use_count, fail: acc.fail_count })}</span>
+  </div>`;
+}
+
+function gatewayPill(s) {
+  const running = gw?.running;
+  return `<span class="gw-pill${running ? " on" : ""}" role="group" aria-label="${t("gw.pillLabel")}">
+    <button class="tog-inline${s.gateway_enabled ? " on" : ""}"
+      role="switch" aria-checked="${s.gateway_enabled}"
+      title="${t("gw.pillToggleTitle")}"
+      click="actions.toggleGatewayMain()">
+      <span class="toggle${s.gateway_enabled ? " on" : ""}" aria-hidden="true"><span class="knob"></span></span>
+      ${t("gw.pillLabel")}${running ? ` <span class="ver">:${gw.port}</span>` : ""}
+    </button>${running
+      ? `<button class="gw-copy" title="${t("gw.copyTip")}" aria-label="${t("gw.copyTip")}" click="actions.copyGwEndpoint('http://127.0.0.1:${gw.port}')">${ic("copy", 15)}</button>`
+      : ""}</span>`;
+}
+
+// ── 账号卡片区（P1-04 两级信息 + P1-06 过滤排序）────────────────────────────
+
+const ACCT_TIER_FILTERS = ["Free", "Start", "Lite", "Pro", "Max"];
+
+function gwById() {
+  const map = {};
+  (gw?.accounts || []).forEach((r) => { map[r.id] = r; });
+  return map;
+}
+
+function acctStateOf(a, gwacc) {
+  // 口径：网关运行时以真实调度状态为准；否则按账号健康标签
+  if (gwacc) return gwacc.status;
+  if (a.jwt_expired) return "invalid";
+  if (a.has_user_info === false) return "invalid";
+  if (!a.has_config) return "issues";
+  return "usable";
+}
+
+const ACCT_STATE_KEY = { usable: "acct.state.usable", cooling: "acct.state.cooling", exhausted: "acct.state.exhausted", invalid: "acct.state.invalid", disabled: "acct.state.disabled", issues: "acct.state.issues" };
+const ACCT_STATE_DOT = { usable: "run", cooling: "warn", exhausted: "warn", invalid: "err", disabled: "dim", issues: "warn" };
+
+function primaryQuotaSummary(id, gwacc, enabled) {
+  // 主额度摘要：网关开启且有数据 → 网关剩余；额度加载后 → 主套餐剩余百分比；
+  // 都没有 → 不显示（未知不冒充可用）
+  if (enabled && gwacc && gwacc.quota_at > 0) {
+    return `<span class="pq-item" title="${t("gw.remaining", { n: fmtNum(gwacc.remaining || 0) })}">${t("gw.remaining", { n: fmtNum(gwacc.remaining || 0) })}</span>`;
+  }
+  const q = acctQuota[id];
+  if (q?.data) {
+    const plans = q.data.plans || [];
+    const items = plans.length ? (plans[0].items || []) : (q.data.items || []);
+    const win = items.find((it) => itemKind(it) !== "raw") || items[0];
+    if (win && win.percent_used != null) {
+      return `<span class="pq-item">${esc(windowLabel(win))} ${(100 - Math.min(100, Math.max(0, win.percent_used))).toFixed(0)}%</span>`;
+    }
+  }
+  return "";
+}
+
+function matchesFilter(a, gwacc, filter) {
+  if (filter === "all") return true;
+  if (filter.startsWith("tier:")) {
+    const tier = filter.slice(5).toLowerCase();
+    const q = acctQuota[a.id];
+    const tiers = (q?.data?.plans || []).map((p) => String(p.tier_code || p.tier || "").toLowerCase());
+    const pt = String(q?.data?.plan_tier || "").toLowerCase();
+    return tiers.some((x) => x.includes(tier)) || (tiers.length === 0 && pt.includes(tier));
+  }
+  const st = acctStateOf(a, gwacc);
+  switch (filter) {
+    case "usable": return st === "usable" || st === "active";
+    case "cooling": return st === "cooling";
+    case "exhausted": return st === "exhausted";
+    case "error": return st === "invalid" || st === "disabled";
+    case "expiring": {
+      const q = acctQuota[a.id];
+      const exp = expireInfo(q?.data?.plan_expire);
+      return !!(exp && (exp.warn || exp.soon));
+    }
+    default: return true;
+  }
+}
+
+function sortAccounts(list, gwmap) {
+  const arr = [...list];
+  const rank = { active: 0, usable: 0, cooling: 1, exhausted: 2, invalid: 3, disabled: 4, issues: 3 };
+  const rem = (id) => {
+    const g = gwmap[id];
+    if (g && g.quota_at > 0) return g.remaining ?? 0;
+    return null; // 未知
+  };
+  const lastUsed = (id) => gwmap[id]?.last_used_at || 0;
+  const expireMs = (a) => {
+    const q = acctQuota[a.id];
+    const exp = expireInfo(q?.data?.plan_expire);
+    if (!exp) return Infinity;
+    const ms = new Date(exp.text.replace(" ", "T").length >= 16 ? exp.text.replace(" ", "T") : exp.text + "T23:59:59") - Date.now();
+    return isNaN(ms) ? Infinity : ms;
+  };
+  switch (uiState.sort) {
+    case "recent":
+      arr.sort((a, b) => lastUsed(b.id) - lastUsed(a.id));
+      break;
+    case "richDesc":
+      arr.sort((a, b) => (rem(b.id) ?? -1) - (rem(a.id) ?? -1));
+      break;
+    case "richAsc":
+      arr.sort((a, b) => (rem(a.id) ?? Infinity) - (rem(b.id) ?? Infinity));
+      break;
+    case "expiry":
+      arr.sort((a, b) => expireMs(a) - expireMs(b));
+      break;
+    case "gwHealth":
+      arr.sort((a, b) => (rank[acctStateOf(a, gwmap[a.id])] ?? 9) - (rank[acctStateOf(b, gwmap[b.id])] ?? 9));
+      break;
+    case "name":
+      arr.sort((a, b) => a.name.localeCompare(b.name, localeTag()));
+      break;
+  }
+  return arr;
+}
+
+function visibleAccounts() {
+  const gwmap = gwById();
+  const kw = uiState.search.trim().toLowerCase();
+  return sortAccounts(
+    (state?.accounts || []).filter((a) => {
+      if (!matchesFilter(a, gwmap[a.id], uiState.filter)) return false;
+      if (!kw) return true;
+      const hay = [a.name, a.identity?.username, a.identity?.email].filter(Boolean).join("\n").toLowerCase();
+      return hay.includes(kw);
+    }),
+    gwmap
+  );
 }
 
 function acctQuotaSlot(id) {
@@ -842,7 +1121,7 @@ function acctQuotaSlot(id) {
     inner = `<span class="aq-loading">${t("q.loading")}</span>`;
   } else if (q?.err) {
     const msg = q.err.length > 46 ? q.err.slice(0, 46) + "…" : q.err;
-    inner = `<span class="aq-err" title="${esc(q.err)}">${esc(msg)}</span>`;
+    inner = `<span class="aq-err selectable" title="${esc(q.err)}">${esc(msg)}</span>`;
   } else if (q?.data) {
     const plans = q.data.plans || [];
     if (plans.length >= 2 || plans.some((p) => p.pending_grants?.length || !p.items?.length)) {
@@ -861,6 +1140,196 @@ function acctQuotaSlot(id) {
   if (!strip && !inner) return `<div class="row-quota-slot"></div>`;
   return `<div class="row-quota-slot">${strip}${inner}</div>`;
 }
+
+function gwDetailGrid(id, acc, enabled) {
+  if (!enabled || !acc) return "";
+  // label 用不带数字的短词（{n} 留空 trim），数值统一放 <b>，避免重复
+  const label = (k) => t(k, { n: "" }).trim();
+  const cell = (label, val, cls = "") => `<div class="cell${cls}">${esc(label)}<b>${val}</b></div>`;
+  return `<div class="gw-detail-grid">
+    ${cell(label("gw.okN"), acc.use_count, "ok")}
+    ${cell(label("gw.failN"), acc.fail_count, acc.fail_count > 0 ? "err" : "")}
+    ${cell(label("gw.inflightN"), acc.inflight)}
+    ${cell(t("gw.remaining", { n: "" }).trim(), acc.quota_at > 0 ? fmtNum(acc.remaining) : t("q.unknown"))}
+    ${acc.last_error && acc.status !== "active" ? `<div class="cell err selectable" title="${esc(acc.last_error)}">${t("acct.state.issues")}<b>${esc(acc.last_error.slice(0, 24))}</b></div>` : ""}
+  </div>`;
+}
+
+function acctRowHtml(a, gwmap, isActive) {
+  const gwacc = gwmap[a.id];
+  const expanded = uiState.expanded.has(a.id);
+  const st = acctStateOf(a, gwacc);
+  const stDot = ACCT_STATE_DOT[st] || "dim";
+  const ident = [a.identity?.username, a.identity?.email].filter(Boolean).join(" · ");
+  const q = acctQuota[a.id];
+  let meta = "";
+  if (!a.has_config) meta += `<span class="no-cfg">${t("q.noCfg")}</span>`;
+  const exp = expireInfo(q?.data?.plan_expire);
+  if (exp) {
+    meta += `${meta ? " · " : ""}<span class="${exp.warn ? "warn-line" : ""}">${esc(t("q.validUntil", { date: exp.text }))}</span>`;
+  }
+  if (ident) meta += `${meta ? " · " : ""}<span class="selectable" title="${esc(ident)}">${esc(ident)}</span>`;
+
+  if (renaming === a.id) {
+    return `
+    <div class="row${isActive ? " active" : ""}" data-id="${a.id}">
+      <span class="notch" style="background:${notchColor(a.id)}"></span>
+      <div class="row-main">
+        <input class="rename-input" value="${esc(a.name)}" maxlength="40"
+          keydown="onRenameKey(event,'${a.id}')" blur="actions.deferCancelRename('${a.id}')">
+        <div class="row-meta">${t("btn.renameMeta")}</div>
+      </div>
+      <div class="row-actions">
+        <button class="btn-ghost" style="padding:4px 10px" click="actions.doRename('${a.id}')">${t("common.save")}</button>
+        <button class="btn-ghost" style="padding:4px 10px" click="actions.cancelRename()">${t("common.cancel")}</button>
+      </div>
+    </div>`;
+  }
+
+  const pq = primaryQuotaSummary(a.id, gwacc, !!state.gateway_enabled);
+  return `
+  <div class="row${isActive ? " active" : ""}${expanded ? " expanded" : ""}" data-id="${a.id}">
+    <div class="row-top">
+      <span class="notch" style="background:${notchColor(a.id)}"></span>
+      <div class="row-main">
+        <div class="row-name">${esc(a.name)}${tierBadgeFor(a.id)}${isActive ? `<span class="tag-use">${t("btn.inUse")}</span>` : ""}${a.has_user_info === false ? `<span class="tag-relogin" title="${esc(t("btn.reloginTitle"))}">${t("btn.relogin")}</span>` : ""}${a.jwt_expired ? `<span class="tag-relogin" title="${esc(t("btn.jwtExpiredTitle"))}">${t("btn.jwtExpired")}</span>` : ""}</div>
+        <div class="row-meta"><span class="status-dot ${stDot}" title="${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}"></span> ${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}${meta ? ` · ${meta}` : ""}${pq ? ` · ${pq}` : ""}</div>
+      </div>
+      <div class="row-actions">
+        <button class="icon-btn chev-btn" title="${expanded ? t("acct.collapse") : t("acct.expand")}"
+          aria-label="${expanded ? t("acct.collapse") : t("acct.expand")}" aria-expanded="${expanded}"
+          click="actions.toggleExpand('${a.id}')">${ic("chev", 15)}</button>
+        <button class="btn-more" id="more-${esc(a.id)}" title="${t("acct.more")}" aria-label="${t("acct.more")}"
+          aria-haspopup="menu" click="actions.openAcctMenu('${a.id}','more-${esc(a.id)}')">⋯</button>
+        <button class="btn-switch has-ic" click="actions.askSwitch('${a.id}')" ${isActive ? "disabled" : ""}>
+          ${isActive ? t("btn.current") : ic("swap", 14) + " " + t("btn.switch")}
+        </button>
+      </div>
+    </div>
+    ${expanded ? `
+    <div class="row-detail">
+      ${acctQuotaSlot(a.id)}
+      ${gwSlotHtml(gwacc, !!state.gateway_enabled)}
+      ${gwDetailGrid(a.id, gwacc, !!state.gateway_enabled)}
+    </div>` : ""}
+  </div>`;
+}
+
+// ── 概览条（P1-03）──────────────────────────────────────────────────────────
+
+function overviewHtml() {
+  const s = state;
+  const gwmap = gwById();
+  const counts = { usable: 0, cooling: 0, bad: 0 };
+  for (const a of s.accounts) {
+    const st = acctStateOf(a, gwmap[a.id]);
+    if (st === "usable" || st === "active") counts.usable++;
+    else if (st === "cooling") counts.cooling++;
+    else counts.bad++;
+  }
+  const active = s.accounts.find((a) => a.is_active);
+  const gwRunning = !!gw?.running;
+  const gwEnabled = !!s.gateway_enabled;
+  const gwLabel = !gwEnabled ? t("ov.gwDisabled") : gwRunning ? t("ov.gwOn", { port: gw.port }) : t("ov.gwOff");
+  const ov = (num, label, cls = "", extra = "") =>
+    `<div class="ov-item ${cls}${extra}" role="group" aria-label="${esc(label)}">
+       <span class="ov-num">${num}</span>
+       <span class="ov-label">${esc(label)}</span>
+     </div>`;
+  return `<div class="ov-strip" aria-label="${t("ov.title")}">
+    ${ov(s.accounts.length, t("ov.total"))}
+    ${gwEnabled ? ov(counts.usable, t("ov.available"), "ok") : ""}
+    ${gwEnabled ? ov(counts.cooling, t("ov.cooling"), counts.cooling ? "warn" : "") : ""}
+    ${gwEnabled ? ov(counts.bad, t("ov.bad"), counts.bad ? "err" : "") : ""}
+    ${ov(active ? esc(active.name) : "-", t("ov.current"), "sm")}
+    ${ov(`<span class="status-dot ${gwRunning ? "run" : "off"}"></span> ${esc(gwLabel)}`, t("gw.pillLabel"), `gw ${gwRunning ? "on" : "off"}`, "")}
+  </div>`;
+}
+
+// ── 网关监控面板（P1-09 / 6.1-6.5）──────────────────────────────────────────
+
+function gwModels() {
+  return (gw?.models) || ["GLM-5.4", "GLM-5.3-Flash", "GLM-5.3"];
+}
+
+function fmtUptime(secs) {
+  if (!secs || secs <= 0) return "-";
+  const d = Math.floor(secs / 86400);
+  const h = Math.floor((secs % 86400) / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  return t("gw.uptimeFmt", { d, h, m });
+}
+
+function gwPanelHtml(s) {
+  const running = !!gw?.running;
+  const open = uiState.gwOpen;
+  const head = `
+  <div class="gw-panel-head" role="button" tabindex="0" aria-expanded="${open}" aria-label="${t("gw.togglePanel")}"
+    click="actions.toggleGwPanel()" keydown="onGwPanelKey(event)">
+    <span class="status-dot ${running ? "run" : s.gateway_enabled ? "warn" : "off"}"></span>
+    <h2>${t("gw.panelTitle")}</h2>
+    <span class="ov-num sm">${esc(!s.gateway_enabled ? t("ov.gwDisabled") : running ? t("ov.gwOn", { port: gw.port }) : t("ov.gwOff"))}</span>
+    <span class="chev${open ? " open" : ""}">${ic("chev", 15)}</span>
+  </div>`;
+  if (!open) return `<section class="gw-panel">${head}</section>`;
+  if (!running) {
+    return `<section class="gw-panel">${head}
+      <div class="gw-panel-body"><div class="gw-reqs"><div class="r-title">${t("gw.off")}</div></div></div>
+    </section>`;
+  }
+  const reqs = (gw?.recent_requests || []).filter((r) => r.event !== "try");
+  const reqRows = reqs.length ? reqs.slice(0, 12).map((r) => {
+    const evCls = r.event === "ok" ? "ev-ok" : r.event === "fail" || r.event === "pass" ? "ev-fail" : "ev-try";
+    const evLabel = r.event === "ok" ? "OK" : r.event === "fail" ? "FAIL" : r.event === "pass" ? "PASS" : esc(r.event || "");
+    const acct = r.account ? accountName(r.account) : "";
+    const dur = r.t_total != null ? `${r.t_total}ms` : r.t_first != null ? `first ${r.t_first}ms` : "";
+    return `<div class="gw-req-row">
+      <span class="${evCls}">${evLabel}</span>
+      <span class="req-model" title="${esc(r.endpoint || "")} ${esc(r.model || "")}">${esc(r.model || r.endpoint || "")}</span>
+      <span title="${esc(acct)}">${esc(acct.slice(0, 16))}${acct.length > 16 ? "…" : ""}</span>
+      ${r.status ? `<span>${r.status}</span>` : ""}
+      <span class="req-rest">${esc(r.ts || "")}${dur ? ` · ${dur}` : ""}</span>
+    </div>`;
+  }).join("") : `<div class="gw-req-row"><span class="ev-try">${t("gw.noRecent")}</span></div>`;
+
+  const keyLine = s.gateway_key_set ? t("gw.keyMasked") : t("gw.keyEmpty");
+  const cfg = [
+    `# ${t("gw.cfgTitle")}`,
+    `${t("gw.baseUrl")} (Anthropic): http://127.0.0.1:${gw.port}`,
+    `${t("gw.baseUrl")} (OpenAI): http://127.0.0.1:${gw.port}/v1`,
+    `${t("gw.apiKeyLabel")}: ${keyLine}`,
+    `${t("gw.models")}: ${gwModels().join(", ")}`,
+  ].join("\n");
+
+  return `<section class="gw-panel">${head}
+  <div class="gw-panel-body">
+    <div class="gw-metrics">
+      <span class="m"><b>${esc(t("ov.gwOn", { port: gw.port }))}</b></span>
+      <span class="m">${t("gw.uptime", { t: fmtUptime(gw?.uptime_secs) })}</span>
+      <span class="m">${t("gw.pool", { n: (gw?.accounts || []).length })}</span>
+      <span class="m ok">${t("gw.schedulable", { n: gw?.schedulable ?? 0 })}</span>
+      <span class="m ${gw?.cooling ? "warn" : ""}">${t("gw.coolingN", { n: gw?.cooling ?? 0 })}</span>
+      <span class="m ${gw?.exhausted ? "err" : ""}">${t("gw.exhaustedN", { n: gw?.exhausted ?? 0 })}</span>
+      <span class="m">${t("gw.inflightN", { n: gw?.inflight ?? 0 })}</span>
+      <span class="m ok">${t("gw.okN", { n: (gw?.accounts || []).reduce((s2, a) => s2 + (a.use_count || 0), 0) })}</span>
+      <span class="m err">${t("gw.failN", { n: (gw?.accounts || []).reduce((s2, a) => s2 + (a.fail_count || 0), 0) })}</span>
+    </div>
+    <div class="gw-reqs">
+      <div class="r-title">${t("gw.recentTitle")}</div>
+      ${reqRows}
+    </div>
+    <div class="gw-cfg">
+      <div class="r-title">${t("gw.cfgTitle")}
+        <button class="cfg-copy" click="actions.copyGwConfig()">${t("gw.cfgCopy")}</button>
+      </div>
+      <pre class="selectable">${esc(cfg)}</pre>
+      <div class="local-note">${t("gw.localOnly")}</div>
+    </div>
+  </div>
+</section>`;
+}
+
+// ── 滚动与焦点保持（P1-10）──────────────────────────────────────────────────
 
 function captureScroll() {
   const list = $app.querySelector(".list");
@@ -897,6 +1366,19 @@ function updateBanner() {
   </div>`;
 }
 
+
+function renderPreserveFocus(focusSel) {
+  render();
+  const el = document.querySelector(focusSel);
+  if (el) {
+    el.focus();
+    const len = el.value?.length ?? 0;
+    try { el.setSelectionRange(len, len); } catch { /* 非文本输入忽略 */ }
+  }
+}
+
+// ── 主渲染 ──────────────────────────────────────────────────────────────────
+
 function render() {
   const scrollCap = captureScroll();
   if (!state) {
@@ -904,6 +1386,7 @@ function render() {
     return;
   }
   const s = state;
+  const gwmap = gwById();
   const active = s.accounts.find((a) => a.is_active) || null;
   const unsaved = s.live_logged_in && !active;
 
@@ -914,62 +1397,40 @@ function render() {
       ? unsaved ? t("m.status.unsaved") : t("m.status.safe")
       : t("m.status.loggedOut");
 
-  const rows = s.accounts.map((a) => {
-    const isActive = a.is_active;
-    if (renaming === a.id) {      return `
-      <div class="row${isActive ? " active" : ""}" data-id="${a.id}">
-        <span class="notch" style="background:${notchColor(a.id)}"></span>
-        <div class="row-main">
-          <input class="rename-input" value="${esc(a.name)}" maxlength="40"
-            keydown="onRenameKey(event,'${a.id}')" blur="actions.deferCancelRename('${a.id}')">
-          <div class="row-meta">${t("btn.renameMeta")}</div>
-        </div>
-        <div class="row-actions">
-          <button class="btn-ghost" style="padding:4px 10px" click="actions.doRename('${a.id}')">${t("common.save")}</button>
-          <button class="btn-ghost" style="padding:4px 10px" click="actions.cancelRename()">${t("common.cancel")}</button>
-        </div>
-      </div>`;
-    }
-    const ident = [a.identity?.username, a.identity?.email].filter(Boolean).join(" · ");
-    const q = acctQuota[a.id];
-    let meta = "";
-    if (!a.has_config) meta += `<span class="no-cfg">${t("q.noCfg")}</span>`;
-    const exp = expireInfo(q?.data?.plan_expire);
-    if (exp) {
-        meta += `<span class="${exp.warn ? "warn-line" : ""}">${esc(t("q.validUntil", { date: exp.text }))}</span>`;
-    }
-    if (ident) meta += `${meta ? " · " : ""}${esc(ident)}`;
-    return `
-    <div class="row${isActive ? " active" : ""}" data-id="${a.id}">
-      <div class="row-top">
-        <span class="notch" style="background:${notchColor(a.id)}"></span>
-        <div class="row-main">
-          <div class="row-name">${esc(a.name)}${tierBadgeFor(a.id)}${isActive ? `<span class="tag-use">${t("btn.inUse")}</span>` : ""}${a.has_user_info === false ? `<span class="tag-relogin" title="${esc(t("btn.reloginTitle"))}">${t("btn.relogin")}</span>` : ""}${a.jwt_expired ? `<span class="tag-relogin" title="${esc(t("btn.jwtExpiredTitle"))}">${t("btn.jwtExpired")}</span>` : ""}</div>
-          <div class="row-meta">${meta}</div>
-        </div>
-        <div class="row-actions">
-          <button class="icon-btn" title="${t("btn.quota")}" aria-label="${t("btn.quota")}" click="actions.acctQuota('${a.id}')">${ic("gauge", 16)}</button>
-          <button class="icon-btn" title="${t("btn.rename")}" aria-label="${t("btn.rename")}" click="actions.rename('${a.id}')">${ic("pen", 16)}</button>
-          <button class="icon-btn" title="${t("btn.export")}" aria-label="${t("btn.export")}" click="actions.exportOne('${a.id}')">${ic("export", 16)}</button>
-          <button class="icon-btn danger" title="${t("btn.delete")}" aria-label="${t("btn.delete")}" click="actions.delete('${a.id}')">${ic("x", 16)}</button>
-          <button class="btn-switch has-ic" click="actions.askSwitch('${a.id}')" ${isActive ? "disabled" : ""}>
-            ${isActive ? t("btn.current") : ic("swap", 14) + " " + t("btn.switch")}
-          </button>
-        </div>
-      </div>
-      ${acctQuotaSlot(a.id)}
-    </div>`;
-  }).join("");
+  const rows = visibleAccounts().map((a) => acctRowHtml(a, gwmap, a.is_active)).join("");
 
+  const filtered = uiState.search.trim() || uiState.filter !== "all";
   const listHtml = s.accounts.length === 0
     ? `<div class="empty">
          <div class="glyph">${ic("empty", 34)}</div>
          ${t("m.emptyTitle")}<br>
          ${t("m.emptyBody")}
        </div>`
-    : rows;
+    : rows || `<div class="empty"><div class="glyph">${ic("empty", 30)}</div>${t("acct.noMatch")}</div>`;
 
   const claimableCount = s.accounts.filter((a) => (claimable[a.id]?.plans || []).length > 0).length;
+  const accountIssues = (s.account_issues || []).map((issue) =>
+    `<li>${esc(issue.file)} — ${esc(issue.error)}</li>`
+  ).join("");
+
+  const filterOpts = [
+    ["all", t("acct.filter.all")],
+    ["usable", t("acct.filter.usable")],
+    ["cooling", t("acct.filter.cooling")],
+    ["exhausted", t("acct.filter.exhausted")],
+    ["error", t("acct.filter.error")],
+    ["expiring", t("acct.filter.expiring")],
+    ...ACCT_TIER_FILTERS.map((tier) => [`tier:${tier.toLowerCase()}`, t("acct.filter.tierOpt", { tier })]),
+  ].map(([v, label]) => `<option value="${v}" ${uiState.filter === v ? "selected" : ""}>${esc(label)}</option>`).join("");
+
+  const sortOpts = [
+    ["recent", t("acct.sort.recent")],
+    ["richDesc", t("acct.sort.richDesc")],
+    ["richAsc", t("acct.sort.richAsc")],
+    ["expiry", t("acct.sort.expiry")],
+    ["gwHealth", t("acct.sort.gwHealth")],
+    ["name", t("acct.sort.name")],
+  ].map(([v, label]) => `<option value="${v}" ${uiState.sort === v ? "selected" : ""}>${esc(label)}</option>`).join("");
 
   $app.innerHTML = `
     <header class="topbar">
@@ -982,39 +1443,36 @@ function render() {
     ${updateBanner()}
 
     <section class="toolbar">
-      <button class="btn-primary has-ic${unsaved ? " attention" : ""}" click="actions.capture()" ${!s.live_logged_in || active ? "disabled" : ""}
-        title="${active ? esc(t("m.saveLoginDisabledTitle", { name: active.name })) : ""}">
-        ${ic("capture", 16)} ${t("btn.saveLogin")}
-      </button>
-      ${claimableCount > 0
-        ? `<button class="btn-ghost has-ic claim-all" click="actions.claimAll()" ${claimAllRunning || refreshClaim.running || autoClaimRunning ? "disabled" : ""}
-            title="${t("btn.claimAllTitle")}">${ic("gift", 16)} ${t("btn.claimAll")}${claimableCount > 1 ? ` (${claimableCount})` : ""}</button>`
-        : ""}
-      ${(s.accounts.length > 0)
-        ? `<button class="btn-ghost has-ic" click="actions.refreshClaim()"
-            ${refreshClaim.running || claimAllRunning || Date.now() < refreshClaim.cooldownUntil ? "disabled" : ""}
-            title="${Date.now() < refreshClaim.cooldownUntil && !refreshClaim.running
-              ? esc(t("btn.refreshClaimCooldownTitle", { n: Math.ceil((refreshClaim.cooldownUntil - Date.now()) / 1000) }))
-              : esc(t("btn.refreshClaimTitle"))}">
-            ${ic("refresh", 16)} ${refreshClaim.running
-              ? esc(t("btn.refreshClaimRunning", { done: refreshClaim.done, total: refreshClaim.total }))
-              : esc(t("btn.refreshClaim"))}
-          </button>`
-        : ""}
-      <button class="tog-inline${s.auto_claim ? " on" : ""}${autoClaimRunning ? " running" : ""}"
-        role="switch" aria-checked="${s.auto_claim}" aria-label="${t("btn.autoClaim")}"
-        title="${autoPillTitle(s)}"
-        click="actions.toggleAutoClaim()">
-        <span class="toggle${s.auto_claim ? " on" : ""}" aria-hidden="true"><span class="knob"></span></span>
-        ${t("btn.autoClaim")}
-      </button>
-      <button class="btn-ghost has-ic" click="actions.addAccount()" title="${t("btn.addAccountTitle")}">${ic("userPlus", 16)} ${t("btn.addAccount")}</button>
-      ${s.keepalive?.supported ? `<button class="tog-inline${s.keepalive.enabled ? " on" : ""}" role="switch" aria-checked="${s.keepalive.enabled}" aria-label="${t("k.label")}" title="${esc(t("k.title"))}" click="actions.toggleKeepalive()">
+      <div class="tb-group">
+        <button class="btn-primary has-ic${unsaved ? " attention" : ""}" click="actions.capture()" ${!s.live_logged_in || active ? "disabled" : ""}
+          title="${active ? esc(t("m.saveLoginDisabledTitle", { name: active.name })) : ""}">
+          ${ic("capture", 16)} ${t("btn.saveLogin")}
+        </button>
+        <button class="btn-ghost has-ic" click="actions.addAccount()" title="${t("btn.addAccountTitle")}">${ic("userPlus", 16)} ${t("btn.addAccount")}</button>
+        ${s.keepalive?.supported ? `<button class="tog-inline${s.keepalive.enabled ? " on" : ""}" role="switch" aria-checked="${s.keepalive.enabled}" aria-label="${t("k.label")}" title="${esc(t("k.title"))}" click="actions.toggleKeepalive()">
         <span class="toggle${s.keepalive.enabled ? " on" : ""}" aria-hidden="true"><span class="knob"></span></span>${t("k.label")}
       </button>` : ""}
-      ${s.zcode_running
-        ? `<button class="btn-ghost has-ic" click="actions.askKill()" title="${t("btn.killZcode")}">${ic("power", 16)} ${t("btn.killZcode")}</button>`
-        : `<button class="btn-ghost has-ic" click="actions.launch()" ${s.zcode_path_ok ? "" : "disabled"}>${ic("play", 14)} ${t("btn.launchZcode")}</button>`}
+      </div>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <div class="tb-group">
+        ${claimableCount > 0
+          ? `<button class="btn-ghost has-ic claim-all" click="actions.claimAll()" ${claimAllRunning || refreshClaim.running || autoClaimRunning ? "disabled" : ""}
+              title="${t("btn.claimAllTitle")}">${ic("gift", 16)} ${t("btn.claimAll")}${claimableCount > 1 ? ` (${claimableCount})` : ""}</button>`
+          : ""}
+        <button class="tog-inline${s.auto_claim ? " on" : ""}${autoClaimRunning ? " running" : ""}"
+          role="switch" aria-checked="${s.auto_claim}" aria-label="${t("btn.autoClaim")}"
+          title="${autoPillTitle(s)}"
+          click="actions.toggleAutoClaim()">
+          <span class="toggle${s.auto_claim ? " on" : ""}" aria-hidden="true"><span class="knob"></span></span>
+          ${t("btn.autoClaim")}
+        </button>
+        <button class="btn-ghost has-ic" id="tb-more" aria-haspopup="menu" click="actions.toggleToolbarMenu('tb-more')"
+          title="${t("tb.moreTitle")}">${ic("sliders", 15)} ${t("tb.more")}${refreshClaim.running ? ` <span class="tb-more-badge">${refreshClaim.done}/${refreshClaim.total}</span>` : ""}</button>
+      </div>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <div class="tb-group">
+        ${gatewayPill(s)}
+      </div>
       <span class="tb-spacer"></span>
       <button class="btn-ghost tb-gear has-ic" click="actions.openSettings()" aria-label="${t("common.settings")}" title="${t("common.settings")}">${ic("sliders", 16)}</button>
     </section>
@@ -1026,9 +1484,28 @@ function render() {
       ${s.keepalive.next_retry_at ? `<span>${esc(t("k.retry", { n: Math.max(0, Math.ceil((s.keepalive.next_retry_at - Date.now()) / 1000)) }))}</span>` : ""}
       ${s.keepalive.reason ? `<span>${esc(t(`k.reason.${s.keepalive.reason}`))}</span>` : ""}
     </div>` : ""}
+    ${accountIssues ? `
+      <div class="account-data-warning" role="alert">
+        <strong>${esc(t("m.accountDataWarning"))}</strong>
+        <ul>${accountIssues}</ul>
+      </div>` : ""}
+    ${s.backup_count === 0 ? `<div class="account-data-warning" role="status">${esc(t("m.noBackups"))}</div>` : ""}
+
+    ${overviewHtml()}
+    ${gwPanelHtml(s)}
+
+    <div class="acct-controls">
+      <input class="search" id="acct-search" type="search" placeholder="${t("acct.searchPh")}"
+        value="${esc(uiState.search)}" input="actions.setSearch(this.value)" aria-label="${t("acct.searchPh")}">
+      <select id="acct-filter" aria-label="${t("acct.filter.all")}" change="actions.setFilter(this.value)">${filterOpts}</select>
+      <select id="acct-sort" aria-label="${t("acct.sort.recent")}" change="actions.setSort(this.value)">${sortOpts}</select>
+    </div>
+
     <div class="section-head">
       <h2>${t("m.accounts")}</h2>
-      <span class="count">${t("m.count", { count: s.accounts.length })}</span>
+      <span class="count">${filtered
+        ? `${t("m.count", { count: visibleAccounts().length })} / ${s.accounts.length}`
+        : t("m.count", { count: s.accounts.length })}</span>
     </div>
 
     <main class="list">${listHtml}</main>
@@ -1040,6 +1517,9 @@ window.actions = actions;
 window.onRenameKey = (e, id) => {
   if (e.key === "Enter") actions.doRename(id);
   if (e.key === "Escape") actions.cancelRename();
+};
+window.onGwPanelKey = (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); actions.toggleGwPanel(); }
 };
 installDelegation();
 
@@ -1222,6 +1702,8 @@ async function sweepTick() {
         enrollAccounts();
         if (!uiLocked()) render();
       }).catch(() => {});
+      invoke("get_state").then((s) => { state = s; if (s?.language) init(s.language); enrollAccounts(); if (!uiLocked()) render(); }).catch(() => {});
+      invoke("gateway_status").then((v) => { gw = v; if (!uiLocked()) render(); }).catch(() => {});
     }, 5000);
     setInterval(sweepTick, TICK_MS);
   } catch (e) {

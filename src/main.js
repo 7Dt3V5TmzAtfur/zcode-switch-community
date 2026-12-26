@@ -5,6 +5,8 @@ import { ic } from "./icons.js";
 import { init, t, has, lang, localeTag, stripErr } from "./i18n.js";
 import { bindUpdateProgress, checkAppUpdate, confirmAndInstall } from "./update.js";
 import { createRequestQueue } from "./request-queue.js";
+import { createAutoClaimScheduler } from "./auto-claim-scheduler.js";
+import { createClaimResultWaiter } from "./claim-result.js";
 
 const $app = document.getElementById("app");
 let state = null;
@@ -28,7 +30,6 @@ let refreshClaim = { running: false, done: 0, total: 0, cooldownUntil: 0 };
 let refreshTicker = null;
 
 const AUTO_CLAIM_INTERVAL_MS = 10 * 60 * 1000;
-const AUTO_CLAIM_FIRST_DELAY_MS = 2 * 60 * 1000;
 const AUTO_CLAIM_WAIT_MS = 45_000;
 const AUTO_CLAIM_PER_ACCOUNT_CAP = 5;
 const AUTO_CLAIM_ACCT_GAP_MS = 5_000;
@@ -68,6 +69,8 @@ function idLabel(id) {
 async function refresh() {
   state = await invoke("get_state");
   if (state?.language) init(state.language);
+  autoClaimScheduler.setEnabled(!!state?.auto_claim);
+  if (!state?.auto_claim) autoAbortRequested = true;
 }
 
 function uiLocked() {
@@ -117,7 +120,7 @@ function loadClaimPreview(id) {
     const plans = await invoke("claim_preview", { id });
     claimable[id] = { plans: plans || [], err: null, busy: false };
   } catch (e) {
-    claimable[id] = { plans: cur.plans || [], err: String(e), busy: false };
+    claimable[id] = { plans: [], err: String(e), busy: false };
   }
   }, true).finally(() => previewRequests.delete(id));
   previewRequests.set(id, work);
@@ -147,12 +150,10 @@ function refreshEligibility(id) {
 
 let claimWaiter = null;
 function waitForClaimResult(accountId, claimId, timeoutMs = 90000) {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (v) => { if (!done) { done = true; claimWaiter = null; clearTimeout(t); resolve(v); } };
-    const t = setTimeout(() => finish(null), timeoutMs);
-    claimWaiter = { accountId, claimId, finish };
-  });
+  const waiter = createClaimResultWaiter({ accountId, claimId, timeoutMs });
+  claimWaiter = waiter;
+  waiter.promise.then(() => { if (claimWaiter === waiter) claimWaiter = null; });
+  return waiter.promise;
 }
 
 async function performClaim(id, plan, auto = false, timeoutMs = 90000) {
@@ -163,17 +164,17 @@ async function performClaim(id, plan, auto = false, timeoutMs = 90000) {
   try {
     await invoke("claim_start", { id, planId: plan.plan_id, auto, claimId });
   } catch (e) {
-    if (claimWaiter?.claimId === claimId) claimWaiter.finish({ ok: false });
-    claimFailures[id] = stripErr(e);
+    if (claimWaiter?.claimId === claimId) claimWaiter.finish(null);
     throw e;
   }
-  const r = await result;
-  if (!r) {
-    await invoke("claim_cancel", { claimId }).catch(() => {});
-    claimFailures[id] = t("m.claimTimeout");
-  }
-  if (!uiLocked()) render();
-  return r;
+  const outcome = await result;
+  if (!outcome) await invoke("claim_cancel", { claimId }).catch(() => {});
+  return outcome;
+}
+
+// Re-read the claim list after a claim changed the account's plans.
+async function awaitClaimPreviewFresh(id) {
+  await loadClaimPreview(id);
 }
 
 const accountName = (id) => (state?.accounts || []).find((a) => a.id === id)?.name || id;
@@ -407,8 +408,12 @@ const actions = {
     claimActive = true;
     try {
       const r = await performClaim(id, plan);
-      if (!r) toast(t("m.claimTimeout"), "warn");
+      if (!r) {
+        claimFailures[id] = t("m.claimTimeout");
+        toast(t("m.claimTimeout"), "warn");
+      }
     } catch (e) {
+      claimFailures[id] = stripErr(e);
       toast(stripErr(e), "err");
     } finally {
       claimActive = false;
@@ -429,13 +434,14 @@ const actions = {
         const id = ids[i];
         const plan = claimable[id].plans[0];
         const name = state.accounts.find((a) => a.id === id)?.name || id;
+        let r;
         try {
-          const r = await performClaim(id, plan, false, 120000);
-          if (!r) toast(t("m.claimAcctTimeout", { name }), "warn");
+          r = await performClaim(id, plan, false, 120000);
         } catch (e) {
           toast(t("m.claimAccountErr", { name, err: stripErr(e) }), "err");
           continue;
         }
+        if (!r) toast(t("m.claimAcctTimeout", { name }), "warn");
         if (i < ids.length - 1) await new Promise((res) => setTimeout(res, 1200));
       }
     } finally {
@@ -488,6 +494,7 @@ const actions = {
     } finally {
       refreshClaim.running = false;
       refreshClaim.cooldownUntil = Date.now() + REFRESH_CLAIM_COOLDOWN_MS;
+      autoClaimScheduler.request();
       if (!uiLocked()) render();
       setTimeout(stopRefreshTickerIfIdle, 1100);
     }
@@ -502,18 +509,24 @@ const actions = {
       return;
     }
     autoToggleBusy = true;
+    if (!next) {
+      autoAbortRequested = true;
+      autoClaimScheduler.setEnabled(false);
+    }
     try {
       await invoke("set_behavior", { autoClaim: next });
       await refresh();
       render();
       if (state.auto_claim) {
         toast(t("m.autoClaimOn"), "ok", t("m.autoClaimOnDetail"));
-        if (Date.now() - (lastAutoRound?.at ?? 0) > REFRESH_CLAIM_COOLDOWN_MS) autoClaimTick();
+        autoClaimScheduler.request();
       } else {
         lastAutoRound = null;
       }
-    } catch (e) { toast(stripErr(e), "err"); }
-    finally { autoToggleBusy = false; }
+    } catch (e) {
+      autoClaimScheduler.setEnabled(!!state?.auto_claim);
+      toast(stripErr(e), "err");
+    } finally { autoToggleBusy = false; }
   },
 };
 
@@ -563,7 +576,7 @@ async function autoClaimTick() {
       try {
         await refreshEligibility(id);
       } catch (e) {
-        claimable[id] = { plans: claimable[id]?.plans || [], err: String(e), busy: false };
+        claimable[id] = { plans: [], err: String(e), busy: false };
         autoClaimCooldown[id] = Date.now() + AUTO_CLAIM_INTERVAL_MS;
         roundSkipped++;
         continue;
@@ -572,7 +585,7 @@ async function autoClaimTick() {
       let attempts = 0;
       let progressed = true;
       while (progressed && attempts < AUTO_CLAIM_PER_ACCOUNT_CAP) {
-        if (autoAbortRequested) break;
+        if (autoAbortRequested || !state?.auto_claim) break;
         attempts++;
         progressed = false;
         const plan = claimable[id]?.plans?.[0];
@@ -593,7 +606,7 @@ async function autoClaimTick() {
           break;
         }
         gotAny = true; roundClaimed++;
-        await loadClaimPreview(id);
+        await awaitClaimPreviewFresh(id);
         if (!uiLocked()) render();
         progressed = true;
         await new Promise((res) => setTimeout(res, 1200));
@@ -607,6 +620,13 @@ async function autoClaimTick() {
     if (!uiLocked()) render();
   }
 }
+
+const autoClaimScheduler = createAutoClaimScheduler({
+  runRound: autoClaimTick,
+  isBusy: () => busy || autoToggleBusy || claimActive || claimAllRunning || refreshClaim.running || autoClaimRunning,
+  intervalMs: AUTO_CLAIM_INTERVAL_MS,
+  onError: (e) => toast(stripErr(e), "err"),
+});
 
 function quotaBarHtml(pct) {
   const used = pct == null ? null : Math.min(100, Math.max(0, pct));
@@ -711,8 +731,11 @@ function claimStripHtml(id) {
   const plan = c?.plans?.[0];
   const failure = claimFailures[id] || c?.err;
   const disabled = claimAllRunning || refreshClaim.running || claimActive || autoClaimRunning || c?.busy;
+  // Preview/eligibility errors get the localized "preview failed" wording;
+  // claim failures keep their own message so the retry button reads correctly.
+  const shortFailure = failure && failure.length > 65 ? failure.slice(0, 65) + "…" : failure;
   const error = failure ? `<div class="claim-strip claim-error" title="${esc(failure)}">
-    <span class="claim-name">${esc(failure)}</span>
+    <span class="claim-name">${esc(claimFailures[id] ? failure : t("q.claimPreviewFailed", { err: shortFailure }))}</span>
     <button class="btn-claim" click="actions.${claimFailures[id] && plan ? "claim" : "refreshClaim"}('${id}')" ${disabled ? "disabled" : ""}>${t("btn.retry")}</button>
   </div>` : "";
   if (!plan) return error;
@@ -790,6 +813,7 @@ function acctQuotaSlot(id) {
         inner = slotRowsHtml(items);
       }
     }
+    if (!inner && !plans.length) inner = `<span class="aq-loading">${t("q.noActivePlan")}</span>`;
   }
   if (!strip && !inner) return `<div class="row-quota-slot"></div>`;
   return `<div class="row-quota-slot">${strip}${inner}</div>`;
@@ -985,8 +1009,7 @@ listen("tray-action", (ev) => {
 
 listen("claim://result", (ev) => {
   const p = ev.payload || {};
-  if (!claimWaiter || claimWaiter.claimId !== p.claimId) return;
-  claimWaiter.finish(p);
+  if (!claimWaiter?.accept(p)) return;
   if (p.ok === false) {
     claimFailures[p.accountId] = p.message || t("m.unknownErr");
     let msg = p.message || t("m.unknownErr");
@@ -1013,9 +1036,9 @@ listen("claim://result", (ev) => {
 
 listen("claim://cancelled", (ev) => {
   const p = ev.payload || {};
-  if (claimWaiter?.claimId !== p.claimId) return;
+  if (!claimWaiter?.accept({ ...p, ok: false, code: "cancelled" })) return;
   claimFailures[p.accountId] = t("m.claimCancelled");
-  claimWaiter.finish({ ok: false, code: "cancelled" });
+  toast(t("m.claimCancelled"), "warn");
 });
 
 listen("captcha://failed", async (ev) => {
@@ -1028,15 +1051,15 @@ listen("captcha://failed", async (ev) => {
   waiter.finish({ ok: false, code: "setup", message: p.message });
 });
 
-listen("captcha://interactive", async (ev) => {
+listen("captcha://interactive", (ev) => {
   if (!autoClaimRunning || !claimWaiter || claimWaiter.claimId !== ev.payload?.claimId) return;
   const waiter = claimWaiter;
   const id = waiter.accountId;
-  await invoke("claim_cancel", { claimId: waiter.claimId }).catch(() => {});
   autoClaimCooldown[id] = Date.now() + 60 * 60 * 1000;
-  toast(t("m.autoClaimInteractive", { name: accountName(id) }), "warn", t("m.autoClaimInteractiveDetail"));
   claimFailures[id] = t("c.interactive");
   waiter.finish({ ok: false, code: "interactive" });
+  invoke("claim_cancel", { claimId: waiter.claimId }).catch(() => {});
+  toast(t("m.autoClaimInteractive", { name: accountName(id) }), "warn", t("m.autoClaimInteractiveDetail"));
 });
 
 listen("oauth://done", (ev) => {
@@ -1119,11 +1142,16 @@ async function sweepTick() {
     enrollAccounts();
     sweepTick();
     setInterval(() => {
-      invoke("get_state").then((s) => { state = s; if (s?.language) init(s.language); enrollAccounts(); if (!uiLocked()) render(); }).catch(() => {});
+      invoke("get_state").then((s) => {
+        state = s;
+        if (s?.language) init(s.language);
+        autoClaimScheduler.setEnabled(!!s?.auto_claim);
+        if (!s?.auto_claim) autoAbortRequested = true;
+        enrollAccounts();
+        if (!uiLocked()) render();
+      }).catch(() => {});
     }, 5000);
     setInterval(sweepTick, TICK_MS);
-    setTimeout(autoClaimTick, AUTO_CLAIM_FIRST_DELAY_MS);
-    setInterval(autoClaimTick, AUTO_CLAIM_INTERVAL_MS);
   } catch (e) {
     $app.innerHTML = `<div class="loading" style="color:var(--red)">${t("common.loadFail", { e: esc(stripErr(e)) })}</div>`;
     invoke("reveal_main").catch(() => {});

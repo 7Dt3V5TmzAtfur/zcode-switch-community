@@ -237,8 +237,8 @@ async fn get_account_quota(id: String) -> Result<quota::QuotaOverview, String> {
 async fn claim_preview(id: String) -> Result<Vec<claim::ClaimPlan>, String> {
     blocking(move || {
     let paths = Paths::detect();
-    let mid = store::ensure_virtual_device_mid(&paths, &id)?;
     let acc = load_account(&paths, &id)?;
+    let mid = store::account_claim_mid(&paths, &acc)?;
     claim::preview_plans(&paths.home, &acc.credentials, acc.config.as_ref(), Some(mid))
     }).await
 }
@@ -255,8 +255,8 @@ struct ClaimRefreshResult {
 async fn claim_refresh(id: String) -> Result<ClaimRefreshResult, String> {
     blocking(move || {
     let paths = Paths::detect();
-    let mid = store::ensure_virtual_device_mid(&paths, &id)?;
     let acc = load_account(&paths, &id)?;
+    let mid = store::account_claim_mid(&paths, &acc)?;
     let (activated, activation_error) =
         match claim::telemetry_user_id(&paths.home, &acc.credentials) {
             Some(uid) => match claim::report_activation_events(&uid, &mid) {
@@ -278,38 +278,45 @@ async fn claim_start(
     claim_id: String,
     auto: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    if uuid::Uuid::parse_str(&claim_id).is_err() { return Err(i18n::tr("err.claim.none_pending")); }
+    if uuid::Uuid::parse_str(&claim_id).is_err() {
+        return Err(i18n::tr("err.claim.none_pending"));
+    }
+    if pending_guard().is_some() {
+        return Err(i18n::tr("err.claim.busy"));
+    }
     let pending = blocking(move || {
-    let paths = Paths::detect();
-    let mid = store::ensure_virtual_device_mid(&paths, &id)?;
-    let acc = load_account(&paths, &id)?;
-    let plans = claim::preview_plans(&paths.home, &acc.credentials, acc.config.as_ref(), Some(mid.clone()))?;
-    let plan = plans
-        .iter()
-        .find(|p| p.plan_id == plan_id)
-        .ok_or_else(|| i18n::tr("err.claim.gone"))?;
-    let display = if plan.name.is_empty() { plan.plan_id.clone() } else { plan.name.clone() };
+        let paths = Paths::detect();
+        let acc = load_account(&paths, &id)?;
+        let mid = store::account_claim_mid(&paths, &acc)?;
+        let plans = claim::preview_plans(&paths.home, &acc.credentials, acc.config.as_ref(), Some(mid.clone()))?;
+        let plan = plans
+            .iter()
+            .find(|p| p.plan_id == plan_id)
+            .ok_or_else(|| i18n::tr("err.claim.gone"))?;
+        let display = if plan.name.is_empty() { plan.plan_id.clone() } else { plan.name.clone() };
 
-    Ok(PendingClaim {
-        claim_id,
-        account_id: acc.id.clone(),
-        account_name: acc.name.clone(),
-        plan_id: plan.plan_id.clone(),
-        plan_name: display.clone(),
-        credentials: acc.credentials,
-        config: acc.config,
-        device_mid: mid,
-    })
+        Ok(PendingClaim {
+            claim_id,
+            account_id: acc.id.clone(),
+            account_name: acc.name.clone(),
+            plan_id: plan.plan_id.clone(),
+            plan_name: display,
+            credentials: acc.credentials,
+            config: acc.config,
+            device_mid: mid,
+        })
     }).await?;
     let result = json!({ "account": pending.account_name, "plan": pending.plan_name });
     let claim_id = pending.claim_id.clone();
     {
         let mut guard = pending_guard();
-        if guard.is_some() { return Err(i18n::tr("err.claim.busy")); }
+        if guard.is_some() {
+            return Err(i18n::tr("err.claim.busy"));
+        }
         *guard = Some(pending);
     }
     if let Err(e) = open_captcha_window(&app, auto.unwrap_or(false), &claim_id) {
-        *pending_guard() = None;
+        take_pending_claim(&claim_id);
         return Err(e);
     }
     Ok(result)
@@ -329,17 +336,17 @@ async fn claim_captcha_submit(
 ) -> Result<serde_json::Value, String> {
     let pending = take_pending_claim(&claim_id).ok_or_else(|| i18n::tr("err.claim.none_pending"))?;
     let (pending, res) = tauri::async_runtime::spawn_blocking(move || {
-    let paths = Paths::detect();
-    let res = claim::submit_claim(
-        &paths.home,
-        &pending.credentials,
-        pending.config.as_ref(),
-        &pending.plan_id,
-        &param,
-        region.as_deref(),
-        Some(pending.device_mid.clone()),
-    );
-    (pending, res)
+        let paths = Paths::detect();
+        let res = claim::submit_claim(
+            &paths.home,
+            &pending.credentials,
+            pending.config.as_ref(),
+            &pending.plan_id,
+            &param,
+            region.as_deref(),
+            Some(pending.device_mid.clone()),
+        );
+        (pending, res)
     }).await.map_err(|e| e.to_string())?;
     close_captcha_window(&app, &pending.claim_id);
     let payload = match res {
@@ -390,12 +397,26 @@ async fn claim_cancel(app: AppHandle, claim_id: String) -> Result<(), String> {
 
 fn take_pending_claim(claim_id: &str) -> Option<PendingClaim> {
     let mut pending = pending_guard();
-    if pending.as_ref().map(|p| p.claim_id.as_str()) == Some(claim_id) { pending.take() } else { None }
+    take_matching_pending(&mut pending, claim_id)
+}
+
+fn take_matching_pending(
+    pending: &mut Option<PendingClaim>,
+    claim_id: &str,
+) -> Option<PendingClaim> {
+    if pending.as_ref().map(|p| p.claim_id.as_str()) == Some(claim_id) {
+        pending.take()
+    } else {
+        None
+    }
 }
 
 fn close_captcha_window(app: &AppHandle, claim_id: &str) {
     if let Some(w) = app.get_webview_window("captcha") {
-        if w.url().ok().is_some_and(|url| url.query_pairs().any(|(k, v)| k == "claimId" && v == claim_id)) {
+        if w.url().ok().is_some_and(|url| {
+            url.query_pairs()
+                .any(|(key, value)| key == "claimId" && value == claim_id)
+        }) {
             let _ = w.close();
         }
     }
@@ -447,7 +468,7 @@ async fn oauth_begin(app: AppHandle, provider: String) -> Result<serde_json::Val
     }
     let flow = uuid::Uuid::new_v4().to_string();
     flowlog::log(&flow, "begin", &format!("provider={provider} proxy={}", if proxy_url.is_some() { "on" } else { "off" }));
-    let mid = uuid::Uuid::new_v4().to_string();
+    let mid = store::require_device_mid(&Paths::detect())?;
     let (p_init, m_init) = (provider.clone(), mid.clone());
     let init = match tauri::async_runtime::spawn_blocking(move || oauth::init_flow(&p_init, &m_init))
         .await
@@ -864,9 +885,7 @@ fn persist_oauth_account(
         dup.credentials = credentials;
         dup.config = Some(config);
         dup.updated_at = now_ts();
-        if dup.virtual_device_mid.as_deref().map_or(true, |m| m.trim().is_empty()) {
-            dup.virtual_device_mid = Some(mid.to_string());
-        }
+        dup.virtual_device_mid = Some(mid.to_string());
         if !flow_still_ours() {
             return Err("__superseded__".into());
         }
@@ -894,7 +913,7 @@ fn persist_oauth_account(
         credentials,
         config: Some(config),
         virtual_device_mid: Some(mid.to_string()),
-        virtual_arms_uid: Some(store::new_arms_uid()),
+        virtual_arms_uid: None,
     };
     if !flow_still_ours() {
         return Err("__superseded__".into());
@@ -987,9 +1006,11 @@ fn spawn_poll_loop(app: AppHandle, provider: String, flow: String, mid: String, 
 
 fn open_captcha_window(app: &AppHandle, auto: bool, claim_id: &str) -> Result<(), String> {
     let (w, h) = (380.0, 320.0);
-    let url = format!("captcha.html?claimId={claim_id}");
+    let auto_flag = if auto { "1" } else { "0" };
+    let url = format!("captcha.html?claimId={claim_id}&auto={auto_flag}");
     if let Some(win) = app.get_webview_window("captcha") {
-        win.eval(&format!("location.href = {}", json!(url))).map_err(|e| e.to_string())?;
+        win.eval(&format!("location.href = {}", json!(url)))
+            .map_err(|e| e.to_string())?;
         center_over_main(app, &win, w, h);
         if auto {
             let _ = win.hide();
@@ -1400,9 +1421,23 @@ pub fn run() {
                     }
                 }
                 if window.label() == "captcha" {
-                    if let Some(id) = window.get_webview_window("captcha").and_then(|w| w.url().ok()).and_then(|url| url.query_pairs().find(|(k, _)| k == "claimId").map(|(_, v)| v.into_owned())) {
-                        if let Some(p) = take_pending_claim(&id) {
-                            let _ = window.emit("claim://cancelled", json!({ "claimId": id, "accountId": p.account_id }));
+                    let claim_id = window
+                        .get_webview_window("captcha")
+                        .and_then(|w| w.url().ok())
+                        .and_then(|url| {
+                            url.query_pairs()
+                                .find(|(key, _)| key == "claimId")
+                                .map(|(_, value)| value.into_owned())
+                        });
+                    if let Some(claim_id) = claim_id {
+                        if let Some(pending) = take_pending_claim(&claim_id) {
+                            let _ = window.emit(
+                                "claim://cancelled",
+                                json!({
+                                    "claimId": claim_id,
+                                    "accountId": pending.account_id,
+                                }),
+                            );
                         }
                     }
                 }
@@ -1438,4 +1473,43 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod pending_claim_tests {
+    use super::{take_matching_pending, PendingClaim};
+    use serde_json::Value;
+
+    fn pending(claim_id: &str) -> Option<PendingClaim> {
+        Some(PendingClaim {
+            claim_id: claim_id.into(),
+            account_id: "account".into(),
+            account_name: "Account".into(),
+            plan_id: "plan".into(),
+            plan_name: "Plan".into(),
+            credentials: Value::Null,
+            config: None,
+            device_mid: "device".into(),
+        })
+    }
+
+    #[test]
+    fn mismatched_claim_id_cannot_consume_pending_claim() {
+        let mut slot = pending("current-claim");
+
+        assert!(take_matching_pending(&mut slot, "stale-claim").is_none());
+        assert_eq!(slot.as_ref().map(|p| p.claim_id.as_str()), Some("current-claim"));
+    }
+
+    #[test]
+    fn matching_claim_id_consumes_pending_claim_once() {
+        let mut slot = pending("current-claim");
+
+        let taken = take_matching_pending(&mut slot, "current-claim");
+        assert_eq!(
+            taken.map(|p| p.claim_id),
+            Some(String::from("current-claim"))
+        );
+        assert!(take_matching_pending(&mut slot, "current-claim").is_none());
+    }
 }

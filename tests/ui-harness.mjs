@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { randomUUID } from "node:crypto";
 import { createRequestQueue } from "../src/request-queue.js";
+import { createAutoClaimScheduler } from "../src/auto-claim-scheduler.js";
+import { createClaimResultWaiter } from "../src/claim-result.js";
 
 export const turn = () => new Promise(setImmediate);
 
@@ -15,6 +17,7 @@ export function harness(file, invoke, extra = {}) {
   };
   const context = vm.createContext({
     console, URLSearchParams, crypto: { randomUUID }, createRequestQueue,
+    createAutoClaimScheduler, createClaimResultWaiter,
     document: { getElementById: node, querySelector: node, addEventListener() {}, createElement: () => ({ remove() {} }), head: { appendChild() {} } },
     window: {}, location: { search: "?claimId=test-claim", reload() {} },
     invoke, listen: (name, fn) => listeners.set(name, fn), emit: async () => {},

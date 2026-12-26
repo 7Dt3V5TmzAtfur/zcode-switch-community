@@ -6,7 +6,9 @@ import { init, t, lang, stripErr } from "./i18n.js";
 const SDK_URL = "https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js";
 const TRACELESS_TIMEOUT = 8000;
 const SETUP_TIMEOUT = 12000;
-const claimId = new URLSearchParams(location.search).get("claimId");
+const query = new URLSearchParams(location.search);
+const claimId = query.get("claimId");
+const autoClaim = query.get("auto") === "1";
 
 const $text = document.getElementById("cap-text");
 const $detail = document.getElementById("cap-detail");
@@ -85,7 +87,8 @@ async function run() {
     return;
   }
   region = cfg.region || null;
-  // Aliyun requires region/prefix before loading the SDK.
+  // Aliyun requires region/prefix before loading the SDK; the SDK reads this
+  // global while its script initializes.
   window.AliyunCaptchaConfig = { region: cfg.region, prefix: cfg.prefix };
   try {
     await loadSdk();
@@ -100,8 +103,8 @@ async function run() {
     if (submitted || setupStopped || typeof param !== "string" || !param.trim()) return;
     submitted = true;
     clearTimeout(tracelessTimer);
-    status(t("c.passed"));
     clearTimeout(initTimer);
+    status(t("c.passed"));
     $retry.hidden = true;
     invoke("claim_captcha_submit", { param, region, claimId }).catch((e) => {
       status(t("c.claimReqFail"), "err");
@@ -112,6 +115,9 @@ async function run() {
 
   const interactive = (why) => {
     if (submitted || setupStopped) return;
+    // Auto-claim must stop synchronously before notifying the main window.
+    // Otherwise an SDK success callback can race the asynchronous cancellation.
+    if (autoClaim) setupStopped = true;
     notifyStuck();
     clearTimeout(tracelessTimer);
     status(t("c.interactive"));

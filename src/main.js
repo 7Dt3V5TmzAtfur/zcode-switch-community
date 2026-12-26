@@ -529,6 +529,14 @@ const actions = {
               activeLoginModal = null;
             },
           });
+
+          // 选完 provider 立即用系统默认浏览器完成授权；不再创建内嵌登录 WebView。
+          // 打开失败只提示，弹窗里的复制链接 / 手动回调仍可兜底。
+          invoke("open_external", { url: flowInfo.authorize_url }).catch((e) => {
+            if (inFlightLoginId === reqId) {
+              toast(stripErr(e), "warn");
+            }
+          });
         } catch (e) {
           if (inFlightLoginId === reqId) {
             if (e !== "__superseded__" && e !== "__cancelled__") {

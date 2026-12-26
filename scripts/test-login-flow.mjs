@@ -11,16 +11,21 @@ const add = source.slice(source.indexOf('  async addAccount() {'), source.indexO
 const listener = source.slice(source.indexOf('function handleOauthDone(p) {'), source.indexOf('listen("state-changed",'));
 
 function createHarness() {
-  let picked, eventHandler;
+  let picked, eventHandler, lastLoginInfo;
   let opened = 0, closed = 0, refreshed = 0;
   const toasted = [];
   const cancelled = [];
+  const openedUrls = [];
 
   const sandbox = {
     invoke: async (name, args) => {
       if (name === 'oauth_providers') return [{ id: 'zai' }, { id: 'bigmodel' }];
       if (name === 'oauth_cancel') {
         cancelled.push(args?.flow);
+        return {};
+      }
+      if (name === 'open_external') {
+        openedUrls.push(args?.url);
         return {};
       }
       throw new Error(`Unhandled invoke: ${name}`);
@@ -30,6 +35,7 @@ function createHarness() {
     emitDone: (p) => eventHandler({ payload: p }),
     openLoginModal: (info) => {
       opened++;
+      lastLoginInfo = info;
       return {
         flow: info.flow,
         close: (userCancel) => {
@@ -60,8 +66,16 @@ function createHarness() {
     globalThis.modalAlive = () => !!activeLoginModal;
   `, sandbox);
 
-  return { sandbox, cancelled, toasted, getOpened: () => opened, getClosed: () => closed, getRefreshed: () => refreshed };
+  return {
+    sandbox, cancelled, toasted, openedUrls,
+    getOpened: () => opened,
+    getClosed: () => closed,
+    getRefreshed: () => refreshed,
+    getLastLoginInfo: () => lastLoginInfo,
+  };
 }
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // Test 1: Early terminal event (poll fail arrives before oauth_begin resolves)
 async function testEarlyTerminal() {
@@ -70,44 +84,56 @@ async function testEarlyTerminal() {
     if (name === 'oauth_providers') return [{ id: 'zai' }];
     if (name === 'oauth_begin') {
       h.sandbox.emitDone({ ok: false, flow: 'flow-early-fail', error: 'terminal poll failure' });
-      return { flow: 'flow-early-fail', authorize_url: 'https://example.test', expires_at_ms: Date.now() + 300000 };
+      return { flow: 'flow-early-fail', authorize_url: 'https://example.test/early', expires_at_ms: Date.now() + 300000 };
     }
     if (name === 'oauth_cancel') return {};
+    if (name === 'open_external') { h.openedUrls.push(args?.url); return {}; }
     throw new Error(name);
   };
   await h.sandbox.runAdd();
   await h.sandbox.pickProvider('zai');
+  await flush();
 
   assert.equal(h.sandbox.modalAlive(), false, 'modal should not be open');
   assert.equal(h.getOpened(), 0, 'modal should never open on early terminal failure');
+  assert.deepEqual(h.openedUrls, [], 'browser must not open for an already-finished flow');
   assert.equal(h.toasted.length, 1, 'error should be toasted');
   assert.equal(h.toasted[0].type, 'err');
-  console.log('✓ Test 1 Passed: Early terminal event handled without zombie modal');
+  console.log('✓ Test 1 Passed: Early terminal event handled without zombie modal or stray browser launch');
 }
 
-// Test 2: Normal flow (modal opened, then done event arrives)
+// Test 2: Normal flow — provider pick must immediately open the system browser,
+// then keep the cancellable waiting overlay for copy-link / manual callback fallback.
 async function testNormalSuccess() {
   const h = createHarness();
   h.sandbox.invoke = async (name, args) => {
     if (name === 'oauth_providers') return [{ id: 'zai' }];
     if (name === 'oauth_begin') {
-      return { flow: 'flow-norm', authorize_url: 'https://example.test', expires_at_ms: Date.now() + 300000 };
+      return { flow: 'flow-norm', authorize_url: 'https://example.test/auth?flow=norm', expires_at_ms: Date.now() + 300000 };
     }
     if (name === 'oauth_cancel') return {};
+    if (name === 'open_external') { h.openedUrls.push(args?.url); return {}; }
     throw new Error(name);
   };
   await h.sandbox.runAdd();
   await h.sandbox.pickProvider('zai');
+  await flush();
 
   assert.equal(h.sandbox.modalAlive(), true, 'modal should be open');
   assert.equal(h.getOpened(), 1, 'modal opened once');
+  assert.deepEqual(
+    h.openedUrls,
+    ['https://example.test/auth?flow=norm'],
+    'system default browser must be opened with authorize_url',
+  );
+  assert.equal(h.getLastLoginInfo()?.authorize_url, 'https://example.test/auth?flow=norm', 'modal keeps the URL for copy fallback');
 
   h.sandbox.emitDone({ ok: true, flow: 'flow-norm', name: 'acc-1' });
 
   assert.equal(h.sandbox.modalAlive(), false, 'modal should close on success');
   assert.equal(h.getClosed(), 1, 'modal closed once');
   assert.equal(h.getRefreshed(), 1, 'accounts refreshed');
-  console.log('✓ Test 2 Passed: Normal flow opens modal and closes on success');
+  console.log('✓ Test 2 Passed: Provider pick opens system browser and modal closes on success');
 }
 
 // Test 3: Rapid sequential provider picks (A then B before A resolves)
@@ -120,12 +146,13 @@ async function testRapidSequential() {
     if (name === 'oauth_providers') return [{ id: 'zai' }, { id: 'bigmodel' }];
     if (name === 'oauth_begin') {
       if (args.provider === 'zai') return pA;
-      return { flow: 'flow-B', authorize_url: 'https://example.test', expires_at_ms: Date.now() + 300000 };
+      return { flow: 'flow-B', authorize_url: 'https://example.test/auth?flow=B', expires_at_ms: Date.now() + 300000 };
     }
     if (name === 'oauth_cancel') {
       h.cancelled.push(args?.flow);
       return {};
     }
+    if (name === 'open_external') { h.openedUrls.push(args?.url); return {}; }
     throw new Error(name);
   };
 
@@ -133,16 +160,20 @@ async function testRapidSequential() {
   const pickA = h.sandbox.pickProvider('zai');
   const pickB = h.sandbox.pickProvider('bigmodel');
   await pickB;
+  await flush();
 
   assert.equal(h.getOpened(), 1, 'modal opened for B');
+  assert.deepEqual(h.openedUrls, ['https://example.test/auth?flow=B'], 'only B may launch a browser');
 
   // Now resolve A late
-  resolveA({ flow: 'flow-A', authorize_url: 'https://example.test', expires_at_ms: Date.now() + 300000 });
+  resolveA({ flow: 'flow-A', authorize_url: 'https://example.test/auth?flow=A', expires_at_ms: Date.now() + 300000 });
   await pickA;
+  await flush();
 
   assert.equal(h.getOpened(), 1, 'late A should not open another modal');
+  assert.deepEqual(h.openedUrls, ['https://example.test/auth?flow=B'], 'late A must not launch a browser');
   assert.ok(h.cancelled.includes('flow-A'), 'flow-A should be cancelled');
-  console.log('✓ Test 3 Passed: Out-of-order provider pick resolutions handled safely');
+  console.log('✓ Test 3 Passed: Out-of-order provider pick resolutions never open a stale browser/modal');
 }
 
 // Test 4: Stale event for an old flow does not affect current modal
@@ -151,15 +182,18 @@ async function testStaleEventIgnored() {
   h.sandbox.invoke = async (name) => {
     if (name === 'oauth_providers') return [{ id: 'zai' }];
     if (name === 'oauth_begin') {
-      return { flow: 'flow-current', authorize_url: 'https://example.test', expires_at_ms: Date.now() + 300000 };
+      return { flow: 'flow-current', authorize_url: 'https://example.test/auth?flow=current', expires_at_ms: Date.now() + 300000 };
     }
     if (name === 'oauth_cancel') return {};
+    if (name === 'open_external') { h.openedUrls.push('https://example.test/auth?flow=current'); return {}; }
     throw new Error(name);
   };
   await h.sandbox.runAdd();
   await h.sandbox.pickProvider('zai');
+  await flush();
 
   assert.equal(h.sandbox.modalAlive(), true, 'current modal is open');
+  assert.equal(h.openedUrls.length, 1, 'current flow opened the browser once');
 
   // Stale event for another flow arrives
   h.sandbox.emitDone({ ok: false, flow: 'flow-old-stale', error: 'stale fail' });
@@ -170,8 +204,34 @@ async function testStaleEventIgnored() {
   console.log('✓ Test 4 Passed: Stale event ignored');
 }
 
+// Test 5: If the OS refuses to open a browser, the waiting modal must remain
+// with its copy-link / manual-callback fallback and a non-fatal warning.
+async function testOpenExternalFailureFallback() {
+  const h = createHarness();
+  h.sandbox.invoke = async (name) => {
+    if (name === 'oauth_providers') return [{ id: 'zai' }];
+    if (name === 'oauth_begin') {
+      return { flow: 'flow-open-fail', authorize_url: 'https://example.test/auth?flow=fail', expires_at_ms: Date.now() + 300000 };
+    }
+    if (name === 'oauth_cancel') return {};
+    if (name === 'open_external') throw new Error('no default browser');
+    throw new Error(name);
+  };
+  await h.sandbox.runAdd();
+  await h.sandbox.pickProvider('zai');
+  await flush();
+
+  assert.equal(h.sandbox.modalAlive(), true, 'modal stays open as the copy/manual fallback');
+  assert.equal(h.getOpened(), 1, 'modal opened once');
+  assert.equal(h.toasted.length, 1, 'browser-open failure should be surfaced');
+  assert.equal(h.toasted[0].type, 'warn', 'failure is recoverable via copy link, not fatal');
+  assert.match(h.toasted[0].msg, /no default browser/);
+  console.log('✓ Test 5 Passed: Browser-open failure keeps modal fallback and warns');
+}
+
 await testEarlyTerminal();
 await testNormalSuccess();
 await testRapidSequential();
 await testStaleEventIgnored();
-console.log('\nAll 4 frontend flow lifecycle tests PASSED!');
+await testOpenExternalFailureFallback();
+console.log('\nAll 5 frontend flow lifecycle tests PASSED!');

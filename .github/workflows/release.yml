@@ -73,7 +73,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: 'Z·SWITCH ${{ github.ref_name }}'
+          releaseName: 'Z·SWITCH Community ${{ github.ref_name }}'
           releaseBody: |
             见 [README](https://github.com/${{ github.repository }}/blob/main/README.md) 了解完整功能。
 

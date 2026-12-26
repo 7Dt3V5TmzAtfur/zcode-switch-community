@@ -156,9 +156,9 @@ pub fn rebuild_tray(app: &AppHandle) {
                                 i18n::tr("tray.logged_out")
                             }
                         });
-                    format!("Z·SWITCH · {cur}")
+                    format!("Z·SWITCH Community · {cur}")
                 }
-                Err(_) => "Z·SWITCH".into(),
+                Err(_) => "Z·SWITCH Community".into(),
             };
             let _ = tray.set_tooltip(Some(&tip));
             if let Ok(menu) = tray_menu_inner(&app2) {
@@ -1671,7 +1671,7 @@ pub fn run() {
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
-            .title("Z·SWITCH")
+            .title("Z·SWITCH Community")
             .data_directory(main_data)
             .inner_size(w0, h0)
             .min_inner_size(520.0, 640.0)
@@ -1711,7 +1711,7 @@ pub fn run() {
             }
             let _tray = TrayIconBuilder::with_id(TRAY_ID)
                 .icon(app.default_window_icon().expect("no window icon").clone())
-                .tooltip("Z·SWITCH")
+                .tooltip("Z·SWITCH Community")
                 .menu(&tray_menu_inner(app.handle())?)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| {

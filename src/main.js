@@ -391,8 +391,8 @@ const actions = {
     const endpoint = gw?.running ? `http://127.0.0.1:${gw.port}` : "";
     if (!endpoint) return;
     const keyLine = state.gateway_key_set
-      ? "<你在 zcode-switch 设置页设置的访问密钥>"
-      : "<未设置：先在 zcode-switch 设置页生成访问密钥>";
+      ? "<你在 Z·SWITCH Community 设置页设置的访问密钥>"
+      : "<未设置：先在 Z·SWITCH Community 设置页生成访问密钥>";
     const cfg = [
       "# Anthropic 兼容（Claude Code 等）",
       `ANTHROPIC_BASE_URL=${endpoint}`,
@@ -1434,7 +1434,7 @@ function render() {
     : t("m.signedInOther", { count: s.accounts.length });
   $app.innerHTML = `
     <header class="topbar" data-tauri-drag-region>
-      <div class="wordmark">Z·SWITCH${appVer ? ` <span class="ver">v${esc(appVer)}</span>` : ""}</div>
+      <div class="wordmark">Z·SWITCH Community${appVer ? ` <span class="ver">v${esc(appVer)}</span>` : ""}</div>
       <div class="top-status${unsaved ? " unsaved" : ""}${dotCls === "off" ? " off" : ""}">
         <span class="status-dot ${dotCls}"></span>
         <span class="status-text">${esc(statusText)}</span>

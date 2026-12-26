@@ -68,7 +68,7 @@ const actions = {
   async refresh() { await refresh(); render(); },
 
   async openGitHub() {
-    await invoke("open_external", { url: "https://github.com/pjpv/zcode-switch" });
+    await invoke("open_external", { url: "https://github.com/7Dt3V5TmzAtfur/zcode-switch-community" });
   },
 
   async setLang(l) {
@@ -274,7 +274,7 @@ function render() {
     return;
   }
   const s = state;
-  document.title = `Z·SWITCH ${t("s.title")}`;
+  document.title = `Z·SWITCH Community ${t("s.title")}`;
   // 与后端 store.rs 默认端口一致（阶段 5.3：8718）
   const portValue = String(s.gateway_port || 8718);
   $app.innerHTML = `

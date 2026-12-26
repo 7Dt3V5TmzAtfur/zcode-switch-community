@@ -14,9 +14,9 @@ use tauri::{AppHandle, Emitter};
 
 use crate::i18n::{tr, trf};
 
-const REPO: &str = "pjpv/zcode-switch";
+const REPO: &str = "7Dt3V5TmzAtfur/zcode-switch-community";
 const RELEASES_URL: &str =
-    "https://api.github.com/repos/pjpv/zcode-switch/releases?per_page=30";
+    "https://api.github.com/repos/7Dt3V5TmzAtfur/zcode-switch-community/releases?per_page=30";
 const UA: &str = concat!("zcode-switch/", env!("CARGO_PKG_VERSION"));
 const MAX_INSTALLER: u64 = 80 * 1024 * 1024;
 const MAX_CHECKSUM: u64 = 1024 * 1024;
@@ -883,7 +883,7 @@ mod tests {
         assert!(!info.installable);
         assert_eq!(info.mode, "page");
         assert_eq!(info.reason, "dev");
-        assert_eq!(info.html_url, "https://github.com/pjpv/zcode-switch/releases/tag/v1.2.0");
+        assert_eq!(info.html_url, "https://github.com/7Dt3V5TmzAtfur/zcode-switch-community/releases/tag/v1.2.0");
     }
 
     #[test]
@@ -929,7 +929,7 @@ mod tests {
         let rels = parse_releases(raw).unwrap();
         assert_eq!(rels[0].assets, vec!["zcode-switch_1.2.0_x64-setup.exe".to_string(), "checksums-Windows-v1.2.0.txt".to_string()]);
         let url = download_url(&rels[0].tag, &rels[0].assets[0]).unwrap();
-        assert_eq!(url, "https://github.com/pjpv/zcode-switch/releases/download/v1.2.0/zcode-switch_1.2.0_x64-setup.exe");
+        assert_eq!(url, "https://github.com/7Dt3V5TmzAtfur/zcode-switch-community/releases/download/v1.2.0/zcode-switch_1.2.0_x64-setup.exe");
         assert!(download_url("v1.2.0", "../evil.exe").is_err());
 
         let text = "\

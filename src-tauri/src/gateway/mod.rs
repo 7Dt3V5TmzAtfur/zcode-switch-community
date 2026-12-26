@@ -368,7 +368,7 @@ async fn root_page(State(st): State<Arc<GatewayState>>, headers: HeaderMap) -> R
         return (
             StatusCode::OK,
             [("content-type", "text/html; charset=utf-8")],
-            "<!doctype html><meta charset=\"utf-8\"><title>zcode-switch gateway</title><body style=\"font-family:sans-serif;background:#0a0a0c;color:#ddd;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h1>Z·SWITCH 聚合网关</h1><p>本服务是纯 API 网关（/v1/messages · /v1/chat/completions · /v1/models），无网页后台。</p><p>管理界面在 zcode-switch 应用里：设置页配置开关/端口/密钥，主窗查看账号池。</p><p>客户端接入：Authorization: Bearer &lt;访问密钥&gt;，密钥在 zcode-switch 设置页生成。</p></div></body>",
+            "<!doctype html><meta charset=\"utf-8\"><title>Z·SWITCH Community gateway</title><body style=\"font-family:sans-serif;background:#0a0a0c;color:#ddd;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h1>Z·SWITCH Community 聚合网关</h1><p>本服务是纯 API 网关（/v1/messages · /v1/chat/completions · /v1/models），无网页后台。</p><p>管理界面在 Z·SWITCH Community 应用里：设置页配置开关/端口/密钥，主窗查看账号池。</p><p>客户端接入：Authorization: Bearer &lt;访问密钥&gt;，密钥在 Z·SWITCH Community 设置页生成。</p></div></body>",
         ).into_response();
     }
     health().await

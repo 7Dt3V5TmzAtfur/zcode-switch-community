@@ -1,6 +1,6 @@
 import zlib, struct, math, io, os
 
-# Z·SWITCH 应用图标生成：
+# Z·SWITCH Community 应用图标生成：
 # 读取 logo-src.png（品牌 Z 字箭头 logo，1024 RGBA），
 # 应用 iOS 风格圆角裁切（1024 坐标，半径 232，超采样抗锯齿），
 # 输出 icon-src-1024.png 供 `npx tauri icon` 生成全套平台图标。

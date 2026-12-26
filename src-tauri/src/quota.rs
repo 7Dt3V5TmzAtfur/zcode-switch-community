@@ -1334,7 +1334,7 @@ pub fn quota_for_account(
         }
     }
     let tokens = candidate_tokens(creds, config, &secret, new_gen);
-    query_quota(&tokens)
+    query_quota_via(&tokens, &|url, tok| default_fetch(url, tok))
 }
 
 pub fn quota_for_snapshot(

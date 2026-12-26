@@ -6,6 +6,8 @@ import { init, t, lang, stripErr } from "./i18n.js";
 import { bindUpdateProgress, checkAppUpdate, confirmAndInstall } from "./update.js";
 
 const $app = document.getElementById("app");
+const isMac = /Macintosh|MacIntel/.test(navigator.userAgent);
+if (isMac) document.body.classList.add("mac");
 let state = null;
 let autostart = false;
 let busy = false;
@@ -266,16 +268,9 @@ const langSeg = (cur) => `
     </div>
   </div>`;
 
-// 分组卡片（阶段 D）：不再让所有设置连续堆叠
-const card = (label, body) => `
-  <section class="set-card">
-    <h2>${label}</h2>
-    ${body}
-  </section>`;
-
 function render() {
   if (!state) {
-    $app.innerHTML = `<div class="loading">LOADING</div>`;
+    $app.innerHTML = `<div class="loading">${t("q.loading")}</div>`;
     return;
   }
   const s = state;
@@ -283,32 +278,33 @@ function render() {
   // 与后端 store.rs 默认端口一致（阶段 5.3：8718）
   const portValue = String(s.gateway_port || 8718);
   $app.innerHTML = `
-    <header class="topbar">
-      <div class="wordmark">Z·SWITCH <span class="ver">/ ${t("s.title")}</span></div>
-    </header>
+    <div class="tb-drag" data-tauri-drag-region></div>
     <section class="settings open">
-      ${card(t("s.generalLabel"), `
-        ${langSeg(s.language || "zh")}
+      <div class="set-group">${langSeg(s.language || "zh")}</div>
+      <div class="set-label">${t("s.behaviorLabel")}</div>
+      <div class="set-group">
         ${toggle(autostart, "actions.toggleAutostart()", t("s.autostart"), t("s.autostartDesc"))}
         ${toggle(s.launch_after_switch, "actions.toggleBehavior('launch')", t("s.launchAfter"), t("s.launchAfterDesc"))}
         ${toggle(s.close_to_tray, "actions.toggleBehavior('tray')", t("s.closeTray"), t("s.closeTrayDesc"))}
         ${toggle(s.hot_switch, "actions.toggleBehavior('hot')", t("s.hotSwitch"), t("s.hotSwitchDesc"))}
-      `)}
-      ${card(t("s.authLabel"), `
+      </div>
+      <div class="set-label">${t("s.authLabel")}</div>
+      <div class="set-group">
         ${toggle(s.auth_proxy_on, "actions.toggleAuthProxy()", t("s.proxyToggle"), t("s.proxyToggleDesc"))}
-        <div class="path-line" style="margin-top:6px">
+        <div class="path-line">
           <input class="zcode-path auth-proxy selectable" type="text" value="${esc(s.auth_proxy_url || "")}"
             placeholder="${t("s.proxyPh")}" keydown="onProxyKey(event)">
           <button class="btn-ghost" click="actions.saveProxy()">${t("common.save")}</button>
         </div>
-      `)}
-      ${card(t("s.gwLabel"), `
+      </div>
+      <div class="set-label">${t("s.gwLabel")}</div>
+      <div class="set-group">
         ${toggle(s.gateway_enabled, "actions.toggleGateway()", t("s.gwToggle"), t("s.gwToggleDesc"))}
         <div class="gw-srv-line">
           <span class="status-dot ${s.gateway_enabled ? (s.gateway_running ? "run" : "warn") : "off"}"></span>
           <span>${s.gateway_running ? esc(t("ov.gwOn", { port: s.gateway_port })) : esc(t("ov.gwDisabled"))}</span>
         </div>
-        <div class="path-line" style="margin-top:6px">
+        <div class="path-line">
           <input class="zcode-path gw-port" type="text" inputmode="numeric" value="${esc(portValue)}"
             title="${t("s.gwHint")}" keydown="onGatewayKey(event)">
           <input class="zcode-path gw-key" type="text" value="" placeholder="${s.gateway_key_set ? t("s.gwKeySetPh") : t("s.gwKeyEmptyPh")}" keydown="onGatewayKey(event)">
@@ -317,20 +313,22 @@ function render() {
           <button class="btn-ghost" click="actions.saveGatewayNet()">${t("common.save")}</button>
         </div>
         <div class="hint">${t("s.gwHint")}</div>
-        <div class="path-line" style="margin-top:4px">
+        <div class="path-line">
           <input class="zcode-path gw-solver-py" type="text" value="${esc(s.captcha_solver_python || "")}" placeholder="${t("s.gwSolverPyPh")}">
           <input class="zcode-path gw-solver-sc" type="text" value="${esc(s.captcha_solver_script || "")}" placeholder="${t("s.gwSolverScPh")}">
           <button class="btn-ghost" click="actions.saveSolver()">${t("common.save")}</button>
         </div>
         <div class="hint">${t("s.gwSolverHint")}</div>
-      `)}
-      ${card(t("s.libLabel"), `
+      </div>
+      <div class="set-label">${t("s.libLabel")}</div>
+      <div class="set-group">
         <div class="lib-row">
           <button class="btn-ghost has-ic" click="actions.importFiles()">${ic("import", 14)} ${t("s.importBtn")}</button>
           <button class="btn-ghost has-ic" click="actions.exportAll()" ${s.accounts.length ? "" : "disabled"}>${ic("exportAll", 14)} ${t("s.exportAllBtn")}</button>
         </div>
-      `)}
-      ${card(t("s.updateLabel"), `
+      </div>
+      <div class="set-label">${t("s.updateLabel")}</div>
+      <div class="set-group">
         <div class="upd-box">
           <div class="upd-status">${esc(updateStatusText())}</div>
           ${updateInfo?.available && updateInfo.notes ? `<div class="upd-notes">${esc(updateInfo.notes)}</div>` : ""}
@@ -339,16 +337,17 @@ function render() {
             ${updateInfo?.available ? `<button class="btn-primary" data-update-act click="actions.installUpdate()" ${updateBusy ? "disabled" : ""}>${updateInfo.installable ? t("s.updateInstall") : t("s.updateOpen")}</button>` : ""}
           </div>
         </div>
-      `)}
-      ${card(t("s.pathLabel"), `
+      </div>
+      <div class="set-label">${t("s.pathLabel")}</div>
+      <div class="set-group">
         <div class="path-line">
           <input class="zcode-path selectable" type="text" value="${esc(s.zcode_path)}" placeholder="C:\\Program Files\\ZCode\\ZCode.exe" keydown="onPathKey(event)">
           <button class="btn-ghost" click="actions.browsePath()">${t("s.browse")}</button>
           <button class="btn-ghost" click="actions.savePath()">${t("common.save")}</button>
         </div>
-        <div class="hint">${t("s.hint")}</div>
-        <div class="gh-row"><button class="gh-link" click="actions.openGitHub()">${t("s.githubLink")}</button>${appVer ? `<span class="ver">v${esc(appVer)}</span>` : ""}</div>
-      `)}
+      </div>
+      <div class="hint">${t("s.hint")}</div>
+      <div class="gh-row"><button class="gh-link" click="actions.openGitHub()">${t("s.githubLink")}</button>${appVer ? `<span class="ver">v${esc(appVer)}</span>` : ""}</div>
     </section>`;
 }
 

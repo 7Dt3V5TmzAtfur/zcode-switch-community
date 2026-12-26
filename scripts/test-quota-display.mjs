@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { zh } from '../src/locales/zh.js';
 
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-const code = main.slice(main.indexOf('function quotaBarHtml('), main.indexOf('function captureScroll('));
+const code = main.slice(main.indexOf('function quotaMeterHtml('), main.indexOf('function captureScroll('));
 function render(data) {
   return vm.runInNewContext(`${code}\nacctQuotaSlot('a')`, {
     acctQuota: { a: { data } }, claimable: {},

@@ -9,6 +9,8 @@ import { createAutoClaimScheduler } from "./auto-claim-scheduler.js";
 import { createClaimResultWaiter } from "./claim-result.js";
 
 const $app = document.getElementById("app");
+const isMac = /Macintosh|MacIntel/.test(navigator.userAgent);
+if (isMac) document.body.classList.add("mac");
 let state = null;
 let gw = null;
 let renaming = null;
@@ -55,13 +57,6 @@ let activeLoginModal = null;
 let currentLoginFlow = null;
 let inFlightLoginId = 0;
 let earlyDoneEvents = {};
-
-const NOTCH_COLORS = ["var(--notch-1)", "var(--notch-2)", "var(--notch-3)", "var(--notch-4)", "var(--notch-5)", "var(--notch-6)"];
-function notchColor(id) {
-  let h = 0;
-  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return NOTCH_COLORS[h % NOTCH_COLORS.length];
-}
 
 function fmtNum(v) {
   if (v == null) return t("q.unknown");
@@ -774,17 +769,13 @@ const autoClaimScheduler = createAutoClaimScheduler({
 });
 
 
-// ── 额度条（P1-04 修复：未知额度显示中性空条，不再冒充满额）────────────────
-function quotaBarHtml(pct) {
-  const unknown = pct == null;
-  const used = unknown ? null : Math.min(100, Math.max(0, pct));
-  const remaining = used == null ? null : 100 - used;
-  const danger = used != null && used >= 90 ? " danger" : used != null && used >= 70 ? " warn" : "";
-  const unknownCls = unknown ? " unknown" : "";
-  const txt = unknown ? t("acct.unknownQuota") : remaining.toFixed(0) + "%";
-  const txtCls = !unknown && (remaining ?? 100) >= 58 ? " in-fill" : "";
-  const width = unknown ? 100 : (remaining ?? 100);
-  return `<div class="qbar${danger}${unknownCls}"><div class="qbar-fill" style="width:${width}%"></div><span class="qbar-pct${txtCls}">${esc(txt)}</span></div>`;
+// ── 额度条（未知额度显示中性空条 "--"，不再冒充满额）────────────────
+function quotaMeterHtml(pct) {
+  const used = pct == null ? null : Math.min(100, Math.max(0, pct));
+  const cls = used != null && used >= 90 ? " danger" : used != null && used >= 70 ? " warn" : "";
+  const rem = used == null ? null : 100 - used;
+  const txt = rem == null ? "--" : rem.toFixed(0) + "%";
+  return `<div class="q-meter${cls}"><span class="q-meter-pct">${txt}</span><div class="qbar"><div class="qbar-fill" style="width:${rem == null ? 0 : rem}%"></div></div></div>`;
 }
 
 function itemKind(it) {
@@ -812,8 +803,8 @@ function resetLabel(it) {
 function winRowHtml(it, cls = "") {
   return `
   <div class="q-win${cls}">
-    <span class="q-win-label">${esc(windowLabel(it))}</span>
-    ${quotaBarHtml(it.percent_used)}
+    <span class="q-win-label" title="${esc(windowLabel(it))}">${esc(windowLabel(it))}</span>
+    ${quotaMeterHtml(it.percent_used)}
     <span class="q-win-reset" title="${esc(resetLabel(it))}">${it.reset || it.period_end ? esc(resetLabel(it)) : ""}</span>
   </div>`;
 }
@@ -837,7 +828,7 @@ function balRowHtml(it) {
   return `
   <div class="q-win mini">
     <span class="q-win-label" title="${esc(it.name)}">${esc(label)}</span>
-    ${quotaBarHtml(it.percent_used)}
+    ${quotaMeterHtml(it.percent_used)}
     <span class="q-win-reset">${esc(rem)}</span>
   </div>`;
 }
@@ -902,10 +893,9 @@ function claimStripHtml(id) {
   const label = plan.name || plan.plan_id;
   return error + `
   <div class="claim-strip" title="${esc(plan.description || label)}">
-    ${ic("gift", 15)}
     <span class="claim-name">${esc(label)}</span>
     ${grants ? `<span class="claim-grants">${esc(grants)}</span>` : ""}
-    <button class="btn-claim has-ic" click="actions.claim('${id}')" ${disabled ? "disabled" : ""}>${ic("gift", 13)} ${t("btn.claim")}</button>
+    <button class="btn-claim" click="actions.claim('${id}')" ${disabled ? "disabled" : ""}>${t("btn.claim")}</button>
   </div>`;
 }
 
@@ -1173,15 +1163,16 @@ function acctRowHtml(a, gwmap, isActive) {
   if (renaming === a.id) {
     return `
     <div class="row${isActive ? " active" : ""}" data-id="${a.id}">
-      <span class="notch" style="background:${notchColor(a.id)}"></span>
-      <div class="row-main">
-        <input class="rename-input" value="${esc(a.name)}" maxlength="40"
-          keydown="onRenameKey(event,'${a.id}')" blur="actions.deferCancelRename('${a.id}')">
-        <div class="row-meta">${t("btn.renameMeta")}</div>
-      </div>
-      <div class="row-actions">
-        <button class="btn-ghost" style="padding:4px 10px" click="actions.doRename('${a.id}')">${t("common.save")}</button>
-        <button class="btn-ghost" style="padding:4px 10px" click="actions.cancelRename()">${t("common.cancel")}</button>
+      <div class="row-top">
+        <div class="row-main">
+          <input class="rename-input" value="${esc(a.name)}" maxlength="40"
+            keydown="onRenameKey(event,'${a.id}')" blur="actions.deferCancelRename('${a.id}')">
+          <div class="row-meta">${t("btn.renameMeta")}</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn-ghost" style="padding:4px 10px" click="actions.doRename('${a.id}')">${t("common.save")}</button>
+          <button class="btn-ghost" style="padding:4px 10px" click="actions.cancelRename()">${t("common.cancel")}</button>
+        </div>
       </div>
     </div>`;
   }
@@ -1190,10 +1181,9 @@ function acctRowHtml(a, gwmap, isActive) {
   return `
   <div class="row${isActive ? " active" : ""}${expanded ? " expanded" : ""}" data-id="${a.id}">
     <div class="row-top">
-      <span class="notch" style="background:${notchColor(a.id)}"></span>
       <div class="row-main">
-        <div class="row-name">${esc(a.name)}${tierBadgeFor(a.id)}${isActive ? `<span class="tag-use">${t("btn.inUse")}</span>` : ""}${a.has_user_info === false ? `<span class="tag-relogin" title="${esc(t("btn.reloginTitle"))}">${t("btn.relogin")}</span>` : ""}${a.jwt_expired ? `<span class="tag-relogin" title="${esc(t("btn.jwtExpiredTitle"))}">${t("btn.jwtExpired")}</span>` : ""}</div>
-        <div class="row-meta"><span class="status-dot ${stDot}" title="${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}"></span> ${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}${meta ? ` · ${meta}` : ""}${pq ? ` · ${pq}` : ""}</div>
+        <div class="row-name">${esc(a.name)}${tierBadgeFor(a.id)}${a.has_user_info === false ? `<span class="tag-relogin" title="${esc(t("btn.reloginTitle"))}">${t("btn.relogin")}</span>` : ""}${a.jwt_expired ? `<span class="tag-relogin" title="${esc(t("btn.jwtExpiredTitle"))}">${t("btn.jwtExpired")}</span>` : ""}</div>
+        <div class="row-meta"><span class="status-dot ${stDot}" title="${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}"></span> <span>${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}</span>${meta ? `<span class="meta-dot">·</span>${meta}` : ""}${pq ? `<span class="meta-dot">·</span><span>${pq}</span>` : ""}</div>
       </div>
       <div class="row-actions">
         <button class="icon-btn chev-btn" title="${expanded ? t("acct.collapse") : t("acct.expand")}"
@@ -1201,8 +1191,8 @@ function acctRowHtml(a, gwmap, isActive) {
           click="actions.toggleExpand('${a.id}')">${ic("chev", 15)}</button>
         <button class="btn-more" id="more-${esc(a.id)}" title="${t("acct.more")}" aria-label="${t("acct.more")}"
           aria-haspopup="menu" click="actions.openAcctMenu('${a.id}','more-${esc(a.id)}')">⋯</button>
-        <button class="btn-switch has-ic" click="actions.askSwitch('${a.id}')" ${isActive ? "disabled" : ""}>
-          ${isActive ? t("btn.current") : ic("swap", 14) + " " + t("btn.switch")}
+        <button class="btn-switch" click="actions.askSwitch('${a.id}')" ${isActive ? "disabled" : ""}>
+          ${isActive ? t("btn.selected") : t("btn.switch")}
         </button>
       </div>
     </div>
@@ -1382,7 +1372,7 @@ function renderPreserveFocus(focusSel) {
 function render() {
   const scrollCap = captureScroll();
   if (!state) {
-    $app.innerHTML = `<div class="loading">LOADING</div>`;
+    $app.innerHTML = `<div class="loading">${t("q.loading")}</div>`;
     return;
   }
   const s = state;
@@ -1402,7 +1392,6 @@ function render() {
   const filtered = uiState.search.trim() || uiState.filter !== "all";
   const listHtml = s.accounts.length === 0
     ? `<div class="empty">
-         <div class="glyph">${ic("empty", 34)}</div>
          ${t("m.emptyTitle")}<br>
          ${t("m.emptyBody")}
        </div>`
@@ -1432,13 +1421,17 @@ function render() {
     ["name", t("acct.sort.name")],
   ].map(([v, label]) => `<option value="${v}" ${uiState.sort === v ? "selected" : ""}>${esc(label)}</option>`).join("");
 
+  const countText = s.accounts.length === 1
+    ? t("m.signedInOne", { count: s.accounts.length })
+    : t("m.signedInOther", { count: s.accounts.length });
   $app.innerHTML = `
-    <header class="topbar">
+    <header class="topbar" data-tauri-drag-region>
       <div class="wordmark">Z·SWITCH${appVer ? ` <span class="ver">v${esc(appVer)}</span>` : ""}</div>
-      <div class="top-status${unsaved ? " unsaved" : ""}">
+      <div class="top-status${unsaved ? " unsaved" : ""}${dotCls === "off" ? " off" : ""}">
         <span class="status-dot ${dotCls}"></span>
         <span class="status-text">${esc(statusText)}</span>
       </div>
+      <span class="acct-count">${esc(countText)}</span>
     </header>
     ${updateBanner()}
 

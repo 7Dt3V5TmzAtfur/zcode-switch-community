@@ -1059,7 +1059,7 @@ fn open_captcha_window(app: &AppHandle, auto: bool, claim_id: &str) -> Result<()
     .theme(Some(tauri::Theme::Dark));
     #[cfg(not(target_os = "linux"))]
     {
-        builder = builder.background_color(tauri::window::Color(10, 10, 12, 255));
+        builder = builder.background_color(tauri::window::Color(16, 16, 18, 255));
     }
     let win = builder
         .inner_size(w, h)
@@ -1184,9 +1184,16 @@ async fn open_settings(app: AppHandle) -> Result<(), String> {
     )
     .title(i18n::tr("title.settings"))
     .theme(Some(tauri::Theme::Dark));
+    // PR #7：设置窗同样采用 Overlay 标题栏，页面顶部 .tb-drag 充当拖拽条
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
     #[cfg(not(target_os = "linux"))]
     {
-        builder = builder.background_color(tauri::window::Color(10, 10, 12, 255));
+        builder = builder.background_color(tauri::window::Color(16, 16, 18, 255));
     }
     let win = builder
         .inner_size(w, h)
@@ -1658,7 +1665,8 @@ pub fn run() {
                     Some((w.max(520.0), h.max(640.0)))
                 })
                 .unwrap_or((680.0, 820.0));
-            tauri::WebviewWindowBuilder::new(
+            #[allow(unused_mut)]
+            let mut main_builder = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
@@ -1670,7 +1678,16 @@ pub fn run() {
             .resizable(true)
             .center()
             .theme(Some(tauri::Theme::Dark))
-            .background_color(tauri::window::Color(10, 10, 12, 255))
+            .background_color(tauri::window::Color(16, 16, 18, 255));
+            // PR #7：状态行融入系统标题栏。Overlay 模式下 topbar 与红绿灯同排，
+            // 由前端 body.mac + .tb-drag 负责拖拽区域与左侧避让。
+            #[cfg(target_os = "macos")]
+            {
+                main_builder = main_builder
+                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .hidden_title(true);
+            }
+            main_builder
             .additional_browser_args(
                 "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --no-proxy-server",
             )

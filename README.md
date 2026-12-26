@@ -76,8 +76,10 @@ CLI 密码（export / import）：优先环境变量 `ZSW_PASSWORD`（不出现�
 ```bash
 npm install
 npm run tauri dev      # 开发（HMR）
+npm run dev            # 仅前端预览（浏览器打开 preview.html / preview-settings.html，内置 mock 数据，无需 Tauri）
 npm run tauri build    # macOS：APP + DMG；Windows：NSIS
 npm run dist           # 将 macOS DMG 或 Windows 安装包、便携版复制到 release/
+cd src-tauri && cargo test   # 单元测试（含 node↔Rust 跨语言加密向量）
 ```
 
 macOS 构建产物在 `src-tauri/target/release/bundle/macos/` 和 `src-tauri/target/release/bundle/dmg/`。Intel Mac 构建 x64 版本，Apple 芯片 Mac 构建 ARM64 版本。使用前需安装 ZCode；默认探测系统或用户 Applications 目录，也可以在设置中填写 `.app` 或其内部可执行文件路径。

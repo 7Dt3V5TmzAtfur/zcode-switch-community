@@ -20,6 +20,7 @@ export function harness(file, invoke, extra = {}) {
     createAutoClaimScheduler, createClaimResultWaiter,
     document: { getElementById: node, querySelector: node, addEventListener() {}, createElement: () => ({ remove() {} }), head: { appendChild() {} } },
     window: {}, location: { search: "?claimId=test-claim", reload() {} },
+    navigator: { userAgent: "" },
     invoke, listen: (name, fn) => listeners.set(name, fn), emit: async () => {},
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: (id) => timers.delete(id), setInterval: () => ++timerId, clearInterval() {},

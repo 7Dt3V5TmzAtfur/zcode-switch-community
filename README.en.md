@@ -67,8 +67,10 @@ Install Node.js and the Rust toolchain (`cargo` and `rustc`) first. macOS also n
 ```bash
 npm install
 npm run tauri dev      # development (HMR)
+npm run dev            # frontend-only preview (open preview.html / preview-settings.html in a browser, mocked data, no Tauri needed)
 npm run tauri build    # macOS: APP + DMG; Windows: NSIS
 npm run dist           # copy installers into release/
+cd src-tauri && cargo test   # unit tests (incl. node↔Rust cross-language crypto vectors)
 ```
 
 macOS artifacts are under `src-tauri/target/release/bundle/macos/` and `src-tauri/target/release/bundle/dmg/`. Builds use the host architecture. Install ZCode before use; the app detects standard Applications locations, and settings accept either a `.app` path or its internal executable.

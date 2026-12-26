@@ -166,6 +166,15 @@ pub fn run(args: &[String]) -> (String, i32) {
                 Err(e) => return (err(&e), 1),
             }
         }
+        "claim-refresh" => {
+            let Some(id) = flag(rest, "--id") else {
+                return (err("Usage: claim-refresh --id <account-id>"), 2);
+            };
+            match crate::claim::refresh_account(&paths, &id) {
+                Ok(result) => ok(serde_json::to_value(result).unwrap_or(Value::Null)),
+                Err(e) => return (err(&e), 1),
+            }
+        }
         "claim-preview" => {
             let only = flag(rest, "--id");
             let accounts = match list_accounts(&paths) {

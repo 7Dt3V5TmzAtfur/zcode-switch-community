@@ -35,6 +35,7 @@ Tauri 2 桌面工具：在多个 ZCode 账号之间一键切换，自动显示�
 zcode-switch.exe --cli state|list
 zcode-switch.exe --cli quota [--id <账号id>]
 zcode-switch.exe --cli claim-preview [--id <账号id>]
+zcode-switch.exe --cli claim-refresh --id <账号id>   # 与界面的刷新资格共用同一流程，返回激活结果和可领套餐
 zcode-switch.exe --cli capture [--name 名称]
 zcode-switch.exe --cli switch --id <id> [--force] [--restart|--no-restart] [--hot <bool>|--no-hot]
 zcode-switch.exe --cli kill

@@ -243,31 +243,9 @@ async fn claim_preview(id: String) -> Result<Vec<claim::ClaimPlan>, String> {
     }).await
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ClaimRefreshResult {
-    plans: Vec<claim::ClaimPlan>,
-    activated: bool,
-    activation_error: Option<String>,
-}
-
 #[tauri::command]
-async fn claim_refresh(id: String) -> Result<ClaimRefreshResult, String> {
-    blocking(move || {
-    let paths = Paths::detect();
-    let acc = load_account(&paths, &id)?;
-    let mid = store::account_claim_mid(&paths, &acc)?;
-    let (activated, activation_error) =
-        match claim::telemetry_user_id(&paths.home, &acc.credentials) {
-            Some(uid) => match claim::report_activation_events(&uid, &mid) {
-                Ok(()) => (true, None),
-                Err(e) => (false, Some(e)),
-            },
-            None => (false, None),
-        };
-    let plans = claim::preview_plans(&paths.home, &acc.credentials, acc.config.as_ref(), Some(mid))?;
-    Ok(ClaimRefreshResult { plans, activated, activation_error })
-    }).await
+async fn claim_refresh(id: String) -> Result<claim::ClaimRefreshResult, String> {
+    blocking(move || claim::refresh_account(&Paths::detect(), &id)).await
 }
 
 #[tauri::command]
@@ -1019,8 +997,11 @@ async fn set_language(app: AppHandle, lang: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn reveal_main(app: AppHandle) -> Result<(), String> {
+async fn reveal_main(app: AppHandle, ready: Option<bool>) -> Result<(), String> {
     let win = app.get_webview_window("main").ok_or_else(|| i18n::tr("err.main.missing"))?;
+    flowlog::log("main", if ready == Some(true) { "ui-ready" } else { "ui-failed" },
+        &format!("pid={} packaged={} url={}", std::process::id(), !tauri::is_dev(),
+            win.url().map(|url| url.to_string()).unwrap_or_default()));
     win.show().map_err(|e| e.to_string())?;
     let _ = win.set_focus();
     Ok(())

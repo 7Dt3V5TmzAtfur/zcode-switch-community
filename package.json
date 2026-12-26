@@ -14,7 +14,8 @@
     "test:keepalive": "node --test src-tauri/src/keepalive/renderer.test.cjs",
     "test:login": "node scripts/test-login-session.mjs",
     "test:claims": "node --test scripts/test-auto-claim-scheduler.mjs scripts/test-claim-result.mjs scripts/test-captcha-claim.mjs scripts/test-auto-controls.mjs",
-    "test:flow": "node scripts/test-login-flow.mjs"
+    "test:flow": "node scripts/test-login-flow.mjs",
+    "test:console": "node --test scripts/test-no-console-window.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.1"

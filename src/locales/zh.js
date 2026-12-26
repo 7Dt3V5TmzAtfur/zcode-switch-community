@@ -169,6 +169,8 @@ export const zh = {
 
   "q.loading": "查询中…",
   "q.noActivePlan": "当前没有有效额度，领取成功后会更新",
+  "q.pendingGrant": "待生效 · {time}",
+  "q.awaitingBalance": "暂无可用余额，等待服务端更新",
   "q.claimPreviewFailed": "领取资格查询失败：{err}",
   "q.unknown": "未知",
   "q.validUntil": "有效期至 {date}",

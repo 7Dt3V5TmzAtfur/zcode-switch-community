@@ -829,6 +829,8 @@ function planGroupHtml(p) {
       ${exp ? `<span class="pg-exp${exp.warn ? " warn-line" : ""}" title="${esc(t("q.validUntil", { date: exp.text }))}">${esc(t("q.validUntilShort", { date: exp.text }))}</span>` : ""}
     </div>
     ${slotRowsHtml(p.items, p.tier_code)}
+    ${(p.pending_grants || []).map((g) => `<div class="pg-pending"><span>${esc(g.name)} · ${esc(fmtTokens(g.units))} ${esc(g.unit)}</span><span>${esc(t("q.pendingGrant", { time: g.effective_at }))}</span></div>`).join("")}
+    ${!(p.items || []).length && !(p.pending_grants || []).length ? `<span class="aq-loading">${t("q.awaitingBalance")}</span>` : ""}
   </div>`;
 }
 
@@ -843,7 +845,7 @@ function acctQuotaSlot(id) {
     inner = `<span class="aq-err" title="${esc(q.err)}">${esc(msg)}</span>`;
   } else if (q?.data) {
     const plans = q.data.plans || [];
-    if (plans.length >= 2) {
+    if (plans.length >= 2 || plans.some((p) => p.pending_grants?.length || !p.items?.length)) {
       inner = plans.map(planGroupHtml).join("");
     } else {
       const items = q.data.items || [];
@@ -1207,7 +1209,7 @@ async function sweepTick() {
         if (!uiLocked()) render();
       }
     }).catch(() => {});
-    await invoke("reveal_main");
+    await invoke("reveal_main", { ready: true });
     setTimeout(dismissSplash, 350);
     enrollAccounts();
     sweepTick();
@@ -1224,7 +1226,7 @@ async function sweepTick() {
     setInterval(sweepTick, TICK_MS);
   } catch (e) {
     $app.innerHTML = `<div class="loading" style="color:var(--red)">${t("common.loadFail", { e: esc(stripErr(e)) })}</div>`;
-    invoke("reveal_main").catch(() => {});
+    invoke("reveal_main", { ready: false }).catch(() => {});
     dismissSplash();
   }
 })();

@@ -169,6 +169,8 @@ export const en = {
 
   "q.loading": "Querying…",
   "q.noActivePlan": "No active quota. Updates after a successful claim",
+  "q.pendingGrant": "Pending · {time}",
+  "q.awaitingBalance": "No available balance yet; awaiting server update",
   "q.claimPreviewFailed": "Eligibility query failed: {err}",
   "q.unknown": "unknown",
   "q.validUntil": "Valid until {date}",

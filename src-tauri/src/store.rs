@@ -2055,7 +2055,15 @@ pub fn live_quota(paths: &Paths) -> Result<quota::QuotaOverview, String> {
 
 pub fn account_quota(paths: &Paths, id: &str) -> Result<quota::QuotaOverview, String> {
     let acc = load_account(paths, id)?;
-    quota::quota_for_snapshot(&paths.home, &acc.credentials, acc.config.as_ref())
+    // 与网关刷新同源：data_root 判代际 + 账号级 virtual_device_mid
+    let mid = account_claim_mid(paths, &acc).ok();
+    quota::quota_for_account(
+        &paths.home,
+        &paths.data_root,
+        &acc.credentials,
+        acc.config.as_ref(),
+        mid,
+    )
 }
 
 /// Device identity belongs to the ZCode installation, not the saved account.

@@ -1677,8 +1677,13 @@ pub fn run() {
             .min_inner_size(520.0, 640.0)
             .resizable(true)
             .center()
-            .theme(Some(tauri::Theme::Dark))
-            .background_color(tauri::window::Color(16, 16, 18, 255));
+            .theme(Some(tauri::Theme::Dark));
+            // Linux: window background_color 会让 WebKitGTK(2.5x) 整个 webview 不渲染（黑屏），
+            // 前端页面自带深色背景，这里仅在非 Linux 平台设置以避免启动白闪。
+            #[cfg(not(target_os = "linux"))]
+            {
+                main_builder = main_builder.background_color(tauri::window::Color(16, 16, 18, 255));
+            }
             // PR #7：状态行融入系统标题栏。Overlay 模式下 topbar 与红绿灯同排，
             // 由前端 body.mac + .tb-drag 负责拖拽区域与左侧避让。
             #[cfg(target_os = "macos")]

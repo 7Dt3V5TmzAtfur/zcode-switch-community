@@ -1006,7 +1006,9 @@ function gwById() {
 
 function acctStateOf(a, gwacc) {
   // 口径：网关运行时以真实调度状态为准；否则按账号健康标签
-  if (gwacc) return gwacc.status;
+  // （未运行时 status_view 仍会返回持久化池快照，未调度过的账号默认 active，
+  //   不能当作真实调度状态）
+  if (gw?.running && gwacc) return gwacc.status;
   if (a.jwt_expired) return "invalid";
   if (a.has_user_info === false) return "invalid";
   if (!a.has_config) return "issues";

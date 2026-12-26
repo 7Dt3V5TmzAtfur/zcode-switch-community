@@ -40,7 +40,7 @@ export function toast(msg, kind = "ok", detail = "") {
   setTimeout(() => t.remove(), detail ? 5200 : 3200);
 }
 
-function runAttr(expr, event) {
+function runAttr(expr, event, el) {
   try {
     const open = expr.indexOf("(");
     if (open < 0 || !expr.trimEnd().endsWith(")")) return;
@@ -51,6 +51,8 @@ function runAttr(expr, event) {
     const args = src
       ? src.split(/\s*,\s*/).map((a) => {
           if (a === "event") return event;
+          if (a === "this") return el;
+          if (a === "this.value") return el?.value;
           const m = a.match(/^'([^']*)'$/);
           if (m) return m[1];
           return JSON.parse(a);
@@ -67,17 +69,27 @@ export function installDelegation() {
     const el = e.target.closest("[click]");
     if (!el) return;
     e.preventDefault();
-    runAttr(el.getAttribute("click") || "", e);
+    runAttr(el.getAttribute("click") || "", e, el);
   });
   document.addEventListener("keydown", (e) => {
     const el = e.target.closest("[keydown]");
     if (!el) return;
-    runAttr(el.getAttribute("keydown") || "", e);
+    runAttr(el.getAttribute("keydown") || "", e, el);
+  });
+  document.addEventListener("input", (e) => {
+    const el = e.target.closest("[input]");
+    if (!el) return;
+    runAttr(el.getAttribute("input") || "", e, el);
+  });
+  document.addEventListener("change", (e) => {
+    const el = e.target.closest("[change]");
+    if (!el) return;
+    runAttr(el.getAttribute("change") || "", e, el);
   });
   document.addEventListener("blur", (e) => {
     const el = e.target.closest("[blur]");
     if (!el) return;
-    runAttr(el.getAttribute("blur") || "", e);
+    runAttr(el.getAttribute("blur") || "", e, el);
   }, true);
 }
 

@@ -1315,8 +1315,8 @@ pub fn quota_for_live(
         &|url, tok| default_fetch(url, tok))
 }
 
-/// 网关专用：每号额度刷新。data_root 单独传入修正代际判定
-/// （quota_for_live 用 home 判 new_gen，data_root ≠ home 时会误判——这里以
+/// 每号额度（网关刷新与 UI/CLI 的账号额度共用）。data_root 单独传入修正代际
+/// 判定（quota_for_live 用 home 判 new_gen，data_root ≠ home 时会误判——这里以
 /// data_root 为准），并给 billing 查询注入账号级 virtual_device_mid。
 pub fn quota_for_account(
     home: &Path,
@@ -1335,14 +1335,6 @@ pub fn quota_for_account(
     }
     let tokens = candidate_tokens(creds, config, &secret, new_gen);
     query_quota_via(&tokens, &|url, tok| default_fetch(url, tok))
-}
-
-pub fn quota_for_snapshot(
-    home: &Path,
-    creds: &Value,
-    config: Option<&Value>,
-) -> Result<QuotaOverview, String> {
-    quota_for_live(home, creds, config)
 }
 
 #[cfg(test)]

@@ -865,7 +865,9 @@ function fmtTokens(n) {
 }
 function balRowHtml(it) {
   const rem = it.total != null && it.remaining != null ? `${fmtTokens(it.remaining)}/${fmtTokens(it.total)}` : "";
-  const label = it.name.replace(/^GLM-?/i, "");
+  // Keep the full model name (e.g. GLM-5.4) — stripping "GLM-" made the row
+  // read like a bare "5.4" with no context.
+  const label = it.name;
   return `
   <div class="q-win mini">
     <span class="q-win-label" title="${esc(it.name)}">${esc(label)}</span>
@@ -1143,18 +1145,15 @@ function acctQuotaSlot(id) {
     inner = `<span class="aq-err selectable" title="${esc(q.err)}">${esc(msg)}</span>`;
   } else if (q?.data) {
     const plans = q.data.plans || [];
-    if (plans.length >= 2 || plans.some((p) => p.pending_grants?.length || !p.items?.length)) {
+    if (plans.length) {
+      // 展开区始终显示套餐头（套餐名/等级/有效期）+ 完整额度条；
+      // 单套餐账号此前只渲染一行 mini 条，容易被误以为“额度区很小”。
       inner = plans.map(planGroupHtml).join("");
     } else {
       const items = q.data.items || [];
-      const wins = items.filter((it) => itemKind(it) === "prompt_count");
-      if (wins.length) {
-        inner = wins.map((it) => winRowHtml(it, " mini")).join("");
-      } else {
-        inner = slotRowsHtml(items, plans[0]?.tier_code);
-      }
+      inner = slotRowsHtml(items, null);
     }
-    if (!inner && !plans.length) inner = `<span class="aq-loading">${t("q.noActivePlan")}</span>`;
+    if (!inner) inner = `<span class="aq-loading">${t("q.noActivePlan")}</span>`;
   }
   if (!strip && !inner) return `<div class="row-quota-slot"></div>`;
   return `<div class="row-quota-slot">${strip}${inner}</div>`;

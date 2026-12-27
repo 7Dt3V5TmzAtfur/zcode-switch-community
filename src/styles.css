@@ -1771,18 +1771,45 @@ body.mac .topbar { padding: 9px var(--gutter) 10px 84px; }
   white-space: nowrap;
 }
 .row-name > .tier-b, .row-name > .tag-relogin { flex: none; }
-.row-meta { min-width: 0; gap: 6px; align-items: center; margin-top: 3px; }
-.row-meta > .status-dot, .row-meta > .row-state, .row-meta > .meta-dot { flex: none; }
-.row-meta-text {
+.row-meta {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 3px;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+.row-meta > .status-dot { margin-top: 4px; }
+.row-meta > .row-state { line-height: 1.55; }
+.row-meta > .status-dot, .row-meta > .row-state, .row-meta > .meta-dot { flex: none; }
+.row-meta > span.row-meta-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
   color: var(--fg-3);
 }
 .row-actions { align-items: center; gap: 4px; }
 .row-actions .btn-switch { height: 28px; padding: 0 12px; }
 .row-quota-slot { margin-top: 10px; padding-top: 10px; gap: 6px; }
+
+/* 展开区：更大的额度条和完整的套餐头，避免“额度区很小” */
+.row-detail .plan-grp + .plan-grp { margin-top: 12px; padding-top: 12px; }
+.row-detail .pg-head { margin-bottom: 8px; }
+.row-detail .pg-name { font-size: 12px; }
+.row-detail .pg-exp { font-size: 10.5px; }
+.row-detail .q-win {
+  grid-template-columns: 96px minmax(0, 1fr) minmax(72px, 120px);
+  gap: 10px;
+}
+.row-detail .q-meter { height: 18px; }
+.row-detail .q-meter-pct { width: 52px; font-size: 10.5px; }
+.row-detail .q-win-label { font-size: 12px; }
+.row-detail .q-win-reset { font-size: 10.5px; }
 
 /* 弹窗/菜单：小窗口下不越界 */
 .login-panel { max-height: calc(100dvh - 40px); overflow-y: auto; }

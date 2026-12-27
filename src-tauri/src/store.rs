@@ -413,6 +413,88 @@ pub fn canonical_hash(v: &Value) -> String {
     format!("{d:x}")
 }
 
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// ZCode v2 credentials are system-encrypted (`enc:v2:os:…`), but the
+/// `project-key-location:v2:<urlencoded JSON>` key is deliberately plaintext.
+/// Its array element 2 is the stable user id, which lets us recognize the live
+/// login even when the JWT/user_info blobs cannot be decrypted.
+fn stable_user_id(creds: &Value, home: &Path) -> Option<String> {
+    if let Some(map) = creds.as_object() {
+        for key in map.keys() {
+            let Some(rest) = key.strip_prefix("project-key-location:") else {
+                continue;
+            };
+            let payload = rest.split_once(':').map(|(_, value)| value).unwrap_or(rest);
+            let decoded = percent_decode(payload);
+            if let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(&decoded) {
+                if let Some(Value::String(id)) = parts.get(2) {
+                    let id = id.trim();
+                    if !id.is_empty() {
+                        return Some(id.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+    }
+    let identity = zcrypto::account_identity(creds, home);
+    if let Some(id) = identity
+        .user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(id.to_ascii_lowercase());
+    }
+    if let Some(jwt) = creds.get("zcodejwttoken").and_then(Value::as_str) {
+        if let Some(payload) = zcrypto::decode_jwt(jwt) {
+            for key in ["sub", "user_id"] {
+                if let Some(id) = payload
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(id.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn credential_has_v2(creds: &Value) -> bool {
+    creds.as_object().is_some_and(|map| {
+        map.values()
+            .any(|value| value.as_str().is_some_and(|s| s.starts_with("enc:v2:")))
+    })
+}
+
 pub fn is_logged_in(v: &Value) -> bool {
     let Some(map) = v.as_object() else {
         return false;
@@ -1442,6 +1524,9 @@ pub fn capture_current(paths: &Paths, name: Option<String>) -> Result<Account, S
     if let Some(i) = find_same_login(&live, &hash, &accounts, &paths.home) {
         return Err(trf("err.live.dup_saved", &[("name", &accounts[i].name)]));
     }
+    if credential_has_v2(&live) {
+        return Err(tr("err.live.v2_unsupported"));
+    }
     let config = snapshot_config_from_live(paths);
     let name = match name {
         Some(n) => unique_name(&accounts, &n),
@@ -1475,6 +1560,16 @@ pub(crate) fn find_same_login(
     if let Some(i) = accounts.iter().position(|a| a.hash == live_hash) {
         return Some(i);
     }
+    // Stable user id from the plaintext project-key-location (v2) or the
+    // decryptable JWT/user_info (plain/v1). This is what makes a v2 live login
+    // match the same account saved in the older plaintext format.
+    if let Some(live_sid) = stable_user_id(live, home) {
+        if let Some(i) = accounts.iter().position(|a| {
+            stable_user_id(&a.credentials, home).as_deref() == Some(live_sid.as_str())
+        }) {
+            return Some(i);
+        }
+    }
     let live_id = zcrypto::account_identity(live, home);
     if !identity_has_signal(&live_id) {
         return None;
@@ -1503,6 +1598,11 @@ fn auto_preserve(
         return Ok(None);
     }
     if find_same_login(&live, &hash, accounts, &paths.home).is_some() {
+        return Ok(None);
+    }
+    // Do not create an "自动备份" row for OS-encrypted v2 credentials: the UI
+    // cannot read its identity/user_info and would show a dead account.
+    if credential_has_v2(&live) {
         return Ok(None);
     }
     let name = unique_name(
@@ -1561,6 +1661,11 @@ fn sync_live_back_to_source(paths: &Paths, accounts: &[Account]) -> Result<(), S
         return Ok(());
     };
     if !is_logged_in(&live) {
+        return Ok(());
+    }
+    // v2 blobs are OS-encrypted and unreadable to this version. Never overwrite
+    // a saved readable account with one.
+    if credential_has_v2(&live) {
         return Ok(());
     }
     // Never overwrite a saved account with an already-expired live session.
@@ -1784,8 +1889,15 @@ pub fn switch_to(
     let accounts = list_accounts(paths)?;
     let live = read_live(paths)?;
     let live_hash = live.as_ref().map(canonical_hash);
+    let live_sid = live.as_ref().and_then(|v| stable_user_id(v, &paths.home));
+    let target_sid = stable_user_id(&target.credentials, &paths.home);
+    let same_stable = matches!(
+        (live_sid.as_deref(), target_sid.as_deref()),
+        (Some(live_id), Some(target_id)) if live_id == target_id
+    );
 
     let already = live_hash.as_deref() == Some(target.hash.as_str())
+        || same_stable
         || live.as_ref().is_some_and(|v| {
             is_logged_in(v) && {
                 let (li, ti) = (
@@ -2102,6 +2214,9 @@ pub fn update_account_from_live(paths: &Paths, id: &str) -> Result<Account, Stri
     let live = read_live(paths)?.ok_or(tr("err.live.no_file"))?;
     if !is_logged_in(&live) {
         return Err(tr("err.live.logged_out"));
+    }
+    if credential_has_v2(&live) {
+        return Err(tr("err.live.v2_unsupported"));
     }
     let hash = canonical_hash(&live);
     let accounts = list_accounts(paths)?;
@@ -2426,13 +2541,31 @@ pub fn get_state(paths: &Paths) -> Result<AppState, String> {
     let live = read_live(paths)?;
     let live_hash = live.as_ref().map(canonical_hash);
     let live_logged_in = live.as_ref().map(is_logged_in).unwrap_or(false);
-    let active_account_id = live_hash
-        .as_ref()
-        .and_then(|h| accounts.iter().find(|a| &a.hash == h).map(|a| a.id.clone()));
-    let live_identity = live
+    let live_stable = live.as_ref().and_then(|v| stable_user_id(v, &paths.home));
+    let active_account_id = accounts
+        .iter()
+        .find(|a| {
+            live_hash.as_deref() == Some(a.hash.as_str())
+                || match (&live_stable, stable_user_id(&a.credentials, &paths.home)) {
+                    (Some(live_id), Some(account_id)) => live_id == &account_id,
+                    _ => false,
+                }
+        })
+        .map(|a| a.id.clone());
+    let mut live_identity = live
         .as_ref()
         .filter(|_| live_logged_in)
         .map(|v| zcrypto::account_identity(v, &paths.home));
+    if live_identity
+        .as_ref()
+        .map_or(true, |identity| !identity_has_signal(identity))
+    {
+        if let Some(active_id) = active_account_id.as_deref() {
+            if let Some(account) = accounts.iter().find(|a| a.id == active_id) {
+                live_identity = Some(zcrypto::account_identity(&account.credentials, &paths.home));
+            }
+        }
+    }
     let (zcode_path, zcode_path_ok) = effective_zcode_path(paths);
     let settings = load_settings(paths);
     let summaries = accounts
@@ -2442,7 +2575,11 @@ pub fn get_state(paths: &Paths) -> Result<AppState, String> {
             name: a.name.clone(),
             created_at: a.created_at.clone(),
             updated_at: a.updated_at.clone(),
-            is_active: live_hash.as_deref() == Some(a.hash.as_str()),
+            is_active: live_hash.as_deref() == Some(a.hash.as_str())
+                || match (&live_stable, stable_user_id(&a.credentials, &paths.home)) {
+                    (Some(live_id), Some(account_id)) => live_id == &account_id,
+                    _ => false,
+                },
             has_config: a.config.is_some(),
             has_user_info: crate::claim::telemetry_user_id(&paths.home, &a.credentials).is_some(),
             jwt_expired: account_jwt_expired(&a.credentials, &paths.home),
@@ -2545,6 +2682,66 @@ mod store_safety_tests {
     fn accepts_nonempty_jwt() {
         let v = json!({"zcodejwttoken": "jwt"});
         assert!(is_logged_in(&v));
+    }
+
+    #[test]
+    fn reads_stable_user_id_from_plain_project_key_location() {
+        let live = json!({
+            "project-key-location:v2:%5B%22https%3A%2F%2Fapi.z.ai%22%2C%22zai%22%2C%22ad3a8d31-0b75-45db-b5d3-19ca9f0ed330%22%2Cnull%2C1%2C%22non-team%22%5D": null,
+            "zcodejwttoken": "enc:v2:os:0123456789abcdef01234567:abc.def.ghi",
+        });
+        assert_eq!(
+            stable_user_id(&live, std::path::Path::new("/tmp")).as_deref(),
+            Some("ad3a8d31-0b75-45db-b5d3-19ca9f0ed330")
+        );
+    }
+
+    #[test]
+    fn matches_v2_live_to_plain_saved_account_by_stable_user_id() {
+        let home = std::path::Path::new("/tmp");
+        let saved = Account {
+            id: "saved".into(),
+            name: "jfw".into(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            hash: "saved-hash".into(),
+            credentials: json!({
+                "zcodejwttoken": "plain.jwt.token",
+                "oauth:active_provider": "zai",
+                "oauth:zai:user_info": r#"{"id":"ad3a8d31-0b75-45db-b5d3-19ca9f0ed330","email":"jfw@example.com"}"#,
+            }),
+            config: None,
+            virtual_device_mid: None,
+            virtual_arms_uid: None,
+        };
+        let live = json!({
+            "project-key-location:v2:%5B%22https%3A%2F%2Fapi.z.ai%22%2C%22zai%22%2C%22ad3a8d31-0b75-45db-b5d3-19ca9f0ed330%22%2Cnull%2C1%2C%22non-team%22%5D": null,
+            "zcodejwttoken": "enc:v2:os:0123456789abcdef01234567:abc.def.ghi",
+        });
+        assert_eq!(
+            find_same_login(&live, "live-hash", std::slice::from_ref(&saved), home),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn does_not_auto_preserve_v2_live_login() {
+        let root = env::temp_dir().join(format!("zsw-v2-auto-{}", Uuid::new_v4()));
+        let paths = Paths {
+            home: root.clone(),
+            data_root: root.clone(),
+        };
+        paths.ensure_dirs().unwrap();
+        fs::create_dir_all(paths.live_file().parent().unwrap()).unwrap();
+        fs::write(
+            paths.live_file(),
+            r#"{"zcodejwttoken":"enc:v2:os:0123456789abcdef01234567:abc.def.ghi","oauth:active_provider":"enc:v2:os:0123456789abcdef01234567:abc.def.ghi"}"#,
+        )
+        .unwrap();
+        let preserved = auto_preserve(&paths, &[], "target-hash").unwrap();
+        assert!(preserved.is_none());
+        assert!(list_accounts(&paths).unwrap().is_empty());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

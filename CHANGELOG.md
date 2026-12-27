@@ -36,6 +36,7 @@
 
 ### 提交记录
 
+- `8115eb5` fix(build): 启用 Win32_UI_WindowsAndMessaging，修复 Windows ShellExecuteW 编译失败
 - `bc4e26a` fix(state): 当前账号优先选可读的已保存账号，避免 v2 备份与目标同时 active
 - `a1b7dfa` fix(switch): 用 project-key-location 稳定用户 id 匹配 v2 凭据，避免自动备份重复账号
 - `167afef` fix(switch): 不自动保全已过期的 live 登录，自动备份名本地化

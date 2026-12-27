@@ -1,0 +1,59 @@
+# Changelog
+
+## v1.7.4 (2026-12-27)
+
+首个通过 GitHub Actions 全平台构建并发布的社区版本：Windows x64（安装包 / 便携版）、macOS arm64 + x64（DMG）、Linux（deb / AppImage）。
+
+### 新增
+
+- **每周定时领取**：设置 → 定时领取，可设星期与时间（默认周五 21:00，本机时区）。到点自动刷新并领取；无套餐时在 10 分钟恢复窗口内每 60 秒重试；支持「立即领取一次」；配置持久化，重启后重排；应用在触发时刻后 10 分钟内启动会自动补跑。
+- **登录流程（v1.7.3 起）**：添加账号使用系统默认浏览器；内嵌 login WebView 已移除；保留复制链接 / 手动回调兜底。
+
+### 修复
+
+- **切换账号后多出「自动备份」**：ZCode 4.2+ 的 live 凭据已迁移到 `enc:v2:os:`（系统 Keychain 加密），而切换器只支持 v1 / 明文。`is_logged_in` / `account_jwt_expired` / `account_identity` 在解不开 v2 时 fail-open，`find_same_login` 又只比较整份 hash 与可解密身份，导致同一用户的 v2 live 被误判为“新的未保存账号”，被 `auto_preserve` 存成 `自动备份`。
+  - 现在从明文 `project-key-location:v2` 提取稳定用户 id（JWT / user_info 回退），用于 `find_same_login`、`switch_to` 的 `already`、`get_state` 的 active/已选、`auto_preserve`、`sync_live_back_to_source`、`capture_current`、`update_account_from_live`。
+  - v2 不可读时 fail-closed：不自动备份、不用 v2 覆盖可读账号、手动保存/同步明确提示暂不支持。
+  - 当前账号优先选可读、有身份/config 的已保存账号，避免 v2 备份与目标同时 active。
+  - 已过期的 live 不再自动保全；自动备份名改为本地化「自动备份 MM-DD HHMM」。
+- **展开额度区看不全**：单套餐也显示套餐头（等级 / 名称 / 有效期）；保留完整模型名（`GLM-5.4` 不再被截成 `5.4`）；额度条加高到 18px；账号元信息换行，邮箱与额度摘要不再被省略。
+- **Windows 发布**：修复 `scripts/tauri.mjs` 在 Windows 上把 `Path` 当成 `PATH`、覆盖原 PATH，导致 Tauri `beforeBuildCommand` 找不到 `npm`。
+- **低严重度清理**：重复 `m.claimCancelled` i18n 键、5 秒轮询重复 `get_state`、login WebView 死代码与相关 i18n、登录代理旧设置文案。
+
+### 界面
+
+- 主窗口改为「固定顶栏 + 单一滚动内容区」，账号列表不再被顶部横幅 / 工具栏挤成很窄的独立滚动框。
+- 设置齿轮移到顶栏；工具栏只保留账号操作；网关开关 / 复制移入网关栏；概览收敛为 4 个统计卡。
+- 搜索 / 筛选 / 排序改 CSS Grid；账号行名称与元信息独立截断，徽章和操作按钮永不被挤掉。
+- 设置页统一间距、增加页头；440 宽无横向裁切，定时 / 网关按钮成组换行；登录弹窗与菜单限高滚动。
+
+### 验证
+
+- `cargo test --lib`：136 passed（含 v2 稳定 id 匹配、v2 不自动保全、过期不保全等回归）。
+- `npm test`：23 passed（含 9 个定时领取调度测试）。
+- `npm run build`、`npm run check:i18n`（394 键）、`npm run test:flow`（5/5）、`npm run test:console`。
+- CI：GitHub Actions `Release` 全平台构建（见本次 Release 页面与 Actions 运行记录）。
+
+### 提交记录
+
+- `bc4e26a` fix(state): 当前账号优先选可读的已保存账号，避免 v2 备份与目标同时 active
+- `a1b7dfa` fix(switch): 用 project-key-location 稳定用户 id 匹配 v2 凭据，避免自动备份重复账号
+- `167afef` fix(switch): 不自动保全已过期的 live 登录，自动备份名本地化
+- `54b0639` fix(ui): 展开额度区显示完整套餐头与模型名，账号元信息换行
+- `220935f` feat(ui): 重构布局与间距，单滚动容器，修复窄窗重叠与裁切
+- `c322ee9` feat(claim): 定时领取支持立即执行一次
+- `713186b` chore(release): 1.7.4
+- `3806ea6` feat(claim): 每周定时领取，支持周五 21:00 抢 ZCODE WEEKEND BUILD
+- `f03acc9` fix(build): Windows 发布时保留 Path，修复 beforeBuildCommand 找不到 npm
+
+### 限制
+
+- v2 凭据当前可识别 / 匹配，但 v2-only 账号的昵称与额度仍需要系统 Keychain 解密；本版未读取 Keychain。
+- 旧版本已经写入的 `自动备份` 行不会自动删除；确认是同一用户的重复副本后可手动删除。
+
+## v1.7.3 (2026-12-27)
+
+- 合并上游 `pjpv/zcode-switch` 全部 12 个待合并 PR（#7 / #20 / #25 / #28 / #29 / #31 / #32 / #33 / #35 / #40 / #43 / #51）。
+- 添加账号改为系统默认浏览器登录，移除内嵌 login WebView。
+- 品牌改为 Z·SWITCH Community，README 双语重写，注明上游停更与社区维护。
+- 清理三处低严重度复检项（重复 i18n 键、双 `get_state`、login 死代码）。

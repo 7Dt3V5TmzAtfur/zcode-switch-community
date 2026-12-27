@@ -77,6 +77,10 @@ jobs:
           releaseBody: |
             见 [README](https://github.com/${{ github.repository }}/blob/main/README.md) 了解完整功能。
 
+            ## 本次更新
+
+            完整变更、修复说明、提交记录与验证结果见 [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md)。
+
             ## 下载
 
             - **Windows**：`*_x64-setup.exe` 安装包（推荐）／`*_portable.exe` 便携版

@@ -2542,16 +2542,23 @@ pub fn get_state(paths: &Paths) -> Result<AppState, String> {
     let live_hash = live.as_ref().map(canonical_hash);
     let live_logged_in = live.as_ref().map(is_logged_in).unwrap_or(false);
     let live_stable = live.as_ref().and_then(|v| stable_user_id(v, &paths.home));
-    let active_account_id = accounts
+    let same_hash = |a: &Account| live_hash.as_deref() == Some(a.hash.as_str());
+    let same_stable = |a: &Account| match (&live_stable, stable_user_id(&a.credentials, &paths.home)) {
+        (Some(live_id), Some(account_id)) => live_id == &account_id,
+        _ => false,
+    };
+    let readable = |a: &Account| {
+        a.config.is_some() || crate::claim::telemetry_user_id(&paths.home, &a.credentials).is_some()
+    };
+    // Prefer the readable saved account (identity/config) over an unreadable v2
+    // duplicate of the same user when deciding which row is "current".
+    let active_account = accounts
         .iter()
-        .find(|a| {
-            live_hash.as_deref() == Some(a.hash.as_str())
-                || match (&live_stable, stable_user_id(&a.credentials, &paths.home)) {
-                    (Some(live_id), Some(account_id)) => live_id == &account_id,
-                    _ => false,
-                }
-        })
-        .map(|a| a.id.clone());
+        .filter(|a| same_hash(a) || same_stable(a))
+        .max_by_key(|a| {
+            (same_stable(a) as u8) * 4 + (readable(a) as u8) * 2 + (same_hash(a) as u8)
+        });
+    let active_account_id = active_account.map(|a| a.id.clone());
     let mut live_identity = live
         .as_ref()
         .filter(|_| live_logged_in)
@@ -2575,11 +2582,7 @@ pub fn get_state(paths: &Paths) -> Result<AppState, String> {
             name: a.name.clone(),
             created_at: a.created_at.clone(),
             updated_at: a.updated_at.clone(),
-            is_active: live_hash.as_deref() == Some(a.hash.as_str())
-                || match (&live_stable, stable_user_id(&a.credentials, &paths.home)) {
-                    (Some(live_id), Some(account_id)) => live_id == &account_id,
-                    _ => false,
-                },
+            is_active: active_account_id.as_deref() == Some(a.id.as_str()),
             has_config: a.config.is_some(),
             has_user_info: crate::claim::telemetry_user_id(&paths.home, &a.credentials).is_some(),
             jwt_expired: account_jwt_expired(&a.credentials, &paths.home),

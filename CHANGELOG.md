@@ -17,7 +17,7 @@
   - 当前账号优先选可读、有身份/config 的已保存账号，避免 v2 备份与目标同时 active。
   - 已过期的 live 不再自动保全；自动备份名改为本地化「自动备份 MM-DD HHMM」。
 - **展开额度区看不全**：单套餐也显示套餐头（等级 / 名称 / 有效期）；保留完整模型名（`GLM-5.4` 不再被截成 `5.4`）；额度条加高到 18px；账号元信息换行，邮箱与额度摘要不再被省略。
-- **Windows 发布**：修复 `scripts/tauri.mjs` 在 Windows 上把 `Path` 当成 `PATH`、覆盖原 PATH，导致 Tauri `beforeBuildCommand` 找不到 `npm`。
+- **Windows 发布**：修复 `scripts/tauri.mjs` 在 Windows 上把 `Path` 当成 `PATH`、覆盖原 PATH，导致 Tauri `beforeBuildCommand` 找不到 `npm`；并启用 `windows-sys` 的 `Win32_UI_WindowsAndMessaging` feature，修复 `ShellExecuteW` 在 Windows 上编译失败。
 - **低严重度清理**：重复 `m.claimCancelled` i18n 键、5 秒轮询重复 `get_state`、login WebView 死代码与相关 i18n、登录代理旧设置文案。
 
 ### 界面

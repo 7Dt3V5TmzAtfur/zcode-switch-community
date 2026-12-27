@@ -983,7 +983,7 @@ pub fn launch_zcode(paths: &Paths, fallback: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, unused_mut, unused_variables)]
 pub fn build_open_command(url: &str) -> Result<std::process::Command, String> {
     if !url.starts_with("https://") {
         return Err(crate::i18n::tr("err.url.https_only"));

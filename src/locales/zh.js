@@ -72,7 +72,7 @@ export const zh = {
   "m.toastAlready": "「{name}」已是当前登录",
   "m.bitHot": "热切换 · ZCode 重启后显示新账号",
   "m.bitKilled": "已关闭运行中的 ZCode",
-  "m.bitPreserved": "原登录自动保存为「{name}」",
+  "m.bitPreserved": "原登录自动保存为「{name}」（可在账号菜单删除）",
   "m.bitLaunched": "已重新启动 ZCode",
   "m.bitConfigStale": "注意：该账号无 config 快照，沿用现有 config.json（额度可能显示别的账号，登录后可点↻同步）",
   "m.bitProbeNoPlan": "服务端该账号当前没有可用套餐/模型（可能试用已耗尽或被风控），ZCode 模型列表会为空",

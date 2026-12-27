@@ -72,7 +72,7 @@ export const en = {
   "m.toastAlready": "\"{name}\" is already the current login",
   "m.bitHot": "Hot swap · restart ZCode to see the new account",
   "m.bitKilled": "Closed the running ZCode",
-  "m.bitPreserved": "Previous login auto-saved as \"{name}\"",
+  "m.bitPreserved": "Previous login auto-saved as \"{name}\" (delete it from the account menu if not needed)",
   "m.bitLaunched": "ZCode restarted",
   "m.bitConfigStale": "Note: this account has no config snapshot; the existing config.json stays (quota may show another account — press ↻ to sync after logging in)",
   "m.bitProbeNoPlan": "Server reports no usable plan/models for this account (trial exhausted or risk-controlled) — model list will be empty",

@@ -1493,6 +1493,11 @@ fn auto_preserve(
         Some(v) if is_logged_in(&v) => v,
         _ => return Ok(None),
     };
+    // An expired session cannot be switched back to; preserving it only adds a
+    // dead "Auto …" row with a "login again / invalid credentials" badge.
+    if account_jwt_expired(&live, &paths.home) {
+        return Ok(None);
+    }
     let hash = canonical_hash(&live);
     if hash == target_hash {
         return Ok(None);
@@ -1502,7 +1507,11 @@ fn auto_preserve(
     }
     let name = unique_name(
         accounts,
-        &format!("Auto {}", Local::now().format("%m-%d %H%M")),
+        &format!(
+            "{} {}",
+            tr("acct.autoPreserved"),
+            Local::now().format("%m-%d %H%M")
+        ),
     );
     let ts = now_ts();
     let acc = Account {
@@ -1552,6 +1561,10 @@ fn sync_live_back_to_source(paths: &Paths, accounts: &[Account]) -> Result<(), S
         return Ok(());
     };
     if !is_logged_in(&live) {
+        return Ok(());
+    }
+    // Never overwrite a saved account with an already-expired live session.
+    if account_jwt_expired(&live, &paths.home) {
         return Ok(());
     }
     let live_hash = canonical_hash(&live);
@@ -2532,6 +2545,27 @@ mod store_safety_tests {
     fn accepts_nonempty_jwt() {
         let v = json!({"zcodejwttoken": "jwt"});
         assert!(is_logged_in(&v));
+    }
+
+    #[test]
+    fn does_not_auto_preserve_expired_live_login() {
+        let root = env::temp_dir().join(format!("zsw-expired-auto-{}", Uuid::new_v4()));
+        let paths = Paths {
+            home: root.clone(),
+            data_root: root.clone(),
+        };
+        paths.ensure_dirs().unwrap();
+        fs::create_dir_all(paths.live_file().parent().unwrap()).unwrap();
+        // {"exp":0} — expired long ago, but still a non-empty token.
+        fs::write(
+            paths.live_file(),
+            r#"{"zcodejwttoken":"e30.eyJleHAiOjB9.sig"}"#,
+        )
+        .unwrap();
+        let preserved = auto_preserve(&paths, &[], "target-hash").unwrap();
+        assert!(preserved.is_none());
+        assert!(list_accounts(&paths).unwrap().is_empty());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

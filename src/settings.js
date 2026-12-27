@@ -330,6 +330,10 @@ function render() {
   const portValue = String(s.gateway_port || 8718);
   $app.innerHTML = `
     <div class="tb-drag" data-tauri-drag-region></div>
+    <header class="settings-head">
+      <h1>${t("s.title")}</h1>
+      ${appVer ? `<span class="ver">v${esc(appVer)}</span>` : ""}
+    </header>
     <section class="settings open">
       <div class="set-group">${langSeg(s.language || "zh")}</div>
       <div class="set-label">${t("s.behaviorLabel")}</div>
@@ -348,8 +352,10 @@ function render() {
           </select>
           <input class="sched-time" type="time" value="${esc(s.scheduled_claim_time || "21:00")}"
             aria-label="${t("s.schedTime")}" ${s.scheduled_claim_enabled ? "" : "disabled"} />
-          <button class="btn-ghost" click="actions.saveSchedule()" ${s.scheduled_claim_enabled ? "" : "disabled"}>${t("common.save")}</button>
-          <button class="btn-ghost" click="actions.claimNow()">${t("s.schedNow")}</button>
+          <span class="sched-actions">
+            <button class="btn-ghost" click="actions.saveSchedule()" ${s.scheduled_claim_enabled ? "" : "disabled"}>${t("common.save")}</button>
+            <button class="btn-ghost" click="actions.claimNow()">${t("s.schedNow")}</button>
+          </span>
         </div>
         <div class="hint">${esc(schedHint(s))}</div>
       </div>
@@ -373,9 +379,11 @@ function render() {
           <input class="zcode-path gw-port" type="text" inputmode="numeric" value="${esc(portValue)}"
             title="${t("s.gwHint")}" keydown="onGatewayKey(event)">
           <input class="zcode-path gw-key" type="text" value="" placeholder="${s.gateway_key_set ? t("s.gwKeySetPh") : t("s.gwKeyEmptyPh")}" keydown="onGatewayKey(event)">
-          <button class="btn-ghost" click="actions.genGatewayKey()">${t("s.gwGenKey")}</button>
-          <button class="btn-ghost" click="actions.copyGatewayKey()" title="${t("s.gwKeyCopied")}">${ic("copy", 14)}</button>
-          <button class="btn-ghost" click="actions.saveGatewayNet()">${t("common.save")}</button>
+          <span class="gw-actions">
+            <button class="btn-ghost" click="actions.genGatewayKey()">${t("s.gwGenKey")}</button>
+            <button class="btn-ghost" click="actions.copyGatewayKey()" title="${t("s.gwKeyCopied")}">${ic("copy", 14)}</button>
+            <button class="btn-ghost" click="actions.saveGatewayNet()">${t("common.save")}</button>
+          </span>
         </div>
         <div class="hint">${t("s.gwHint")}</div>
         <div class="path-line">
@@ -412,7 +420,7 @@ function render() {
         </div>
       </div>
       <div class="hint">${t("s.hint")}</div>
-      <div class="gh-row"><button class="gh-link" click="actions.openGitHub()">${t("s.githubLink")}</button>${appVer ? `<span class="ver">v${esc(appVer)}</span>` : ""}</div>
+      <div class="gh-row"><button class="gh-link" click="actions.openGitHub()">${t("s.githubLink")}</button></div>
     </section>`;
 }
 

@@ -1013,20 +1013,6 @@ function gwSlotHtml(acc, enabled) {
   </div>`;
 }
 
-function gatewayPill(s) {
-  const running = gw?.running;
-  return `<span class="gw-pill${running ? " on" : ""}" role="group" aria-label="${t("gw.pillLabel")}">
-    <button class="tog-inline${s.gateway_enabled ? " on" : ""}"
-      role="switch" aria-checked="${s.gateway_enabled}"
-      title="${t("gw.pillToggleTitle")}"
-      click="actions.toggleGatewayMain()">
-      <span class="toggle${s.gateway_enabled ? " on" : ""}" aria-hidden="true"><span class="knob"></span></span>
-      ${t("gw.pillLabel")}${running ? ` <span class="ver">:${gw.port}</span>` : ""}
-    </button>${running
-      ? `<button class="gw-copy" title="${t("gw.copyTip")}" aria-label="${t("gw.copyTip")}" click="actions.copyGwEndpoint('http://127.0.0.1:${gw.port}')">${ic("copy", 15)}</button>`
-      : ""}</span>`;
-}
-
 // ── 账号卡片区（P1-04 两级信息 + P1-06 过滤排序）────────────────────────────
 
 const ACCT_TIER_FILTERS = ["Free", "Start", "Lite", "Pro", "Max"];
@@ -1225,8 +1211,8 @@ function acctRowHtml(a, gwmap, isActive) {
   <div class="row${isActive ? " active" : ""}${expanded ? " expanded" : ""}" data-id="${a.id}">
     <div class="row-top">
       <div class="row-main">
-        <div class="row-name">${esc(a.name)}${tierBadgeFor(a.id)}${a.has_user_info === false ? `<span class="tag-relogin" title="${esc(t("btn.reloginTitle"))}">${t("btn.relogin")}</span>` : ""}${a.jwt_expired ? `<span class="tag-relogin" title="${esc(t("btn.jwtExpiredTitle"))}">${t("btn.jwtExpired")}</span>` : ""}</div>
-        <div class="row-meta"><span class="status-dot ${stDot}" title="${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}"></span> <span>${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}</span>${meta ? `<span class="meta-dot">·</span>${meta}` : ""}${pq ? `<span class="meta-dot">·</span><span>${pq}</span>` : ""}</div>
+        <div class="row-name"><span class="row-name-text" title="${esc(a.name)}">${esc(a.name)}</span>${tierBadgeFor(a.id)}${a.has_user_info === false ? `<span class="tag-relogin" title="${esc(t("btn.reloginTitle"))}">${t("btn.relogin")}</span>` : ""}${a.jwt_expired ? `<span class="tag-relogin" title="${esc(t("btn.jwtExpiredTitle"))}">${t("btn.jwtExpired")}</span>` : ""}</div>
+        <div class="row-meta"><span class="status-dot ${stDot}" title="${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}"></span><span class="row-state">${esc(t(ACCT_STATE_KEY[st] || "acct.state.usable"))}</span>${meta || pq ? `<span class="meta-dot">·</span><span class="row-meta-text">${meta}${meta && pq ? `<span class="meta-dot">·</span>` : ""}${pq}</span>` : ""}</div>
       </div>
       <div class="row-actions">
         <button class="icon-btn chev-btn" title="${expanded ? t("acct.collapse") : t("acct.expand")}"
@@ -1260,22 +1246,16 @@ function overviewHtml() {
     else if (st === "cooling") counts.cooling++;
     else counts.bad++;
   }
-  const active = s.accounts.find((a) => a.is_active);
-  const gwRunning = !!gw?.running;
-  const gwEnabled = !!s.gateway_enabled;
-  const gwLabel = !gwEnabled ? t("ov.gwDisabled") : gwRunning ? t("ov.gwOn", { port: gw.port }) : t("ov.gwOff");
-  const ov = (num, label, cls = "", extra = "") =>
-    `<div class="ov-item ${cls}${extra}" role="group" aria-label="${esc(label)}">
+  const ov = (num, label, cls = "") =>
+    `<div class="ov-item ${cls}" role="group" aria-label="${esc(label)}">
        <span class="ov-num">${num}</span>
        <span class="ov-label">${esc(label)}</span>
      </div>`;
   return `<div class="ov-strip" aria-label="${t("ov.title")}">
     ${ov(s.accounts.length, t("ov.total"))}
-    ${gwEnabled ? ov(counts.usable, t("ov.available"), "ok") : ""}
-    ${gwEnabled ? ov(counts.cooling, t("ov.cooling"), counts.cooling ? "warn" : "") : ""}
-    ${gwEnabled ? ov(counts.bad, t("ov.bad"), counts.bad ? "err" : "") : ""}
-    ${ov(active ? esc(active.name) : "-", t("ov.current"), "sm")}
-    ${ov(`<span class="status-dot ${gwRunning ? "run" : "off"}"></span> ${esc(gwLabel)}`, t("gw.pillLabel"), `gw ${gwRunning ? "on" : "off"}`, "")}
+    ${ov(counts.usable, t("ov.available"), "ok")}
+    ${ov(counts.cooling, t("ov.cooling"), counts.cooling ? "warn" : "")}
+    ${ov(counts.bad, t("ov.bad"), counts.bad ? "err" : "")}
   </div>`;
 }
 
@@ -1302,6 +1282,12 @@ function gwPanelHtml(s) {
     <span class="status-dot ${running ? "run" : s.gateway_enabled ? "warn" : "off"}"></span>
     <h2>${t("gw.panelTitle")}</h2>
     <span class="ov-num sm">${esc(!s.gateway_enabled ? t("ov.gwDisabled") : running ? t("ov.gwOn", { port: gw.port }) : t("ov.gwOff"))}</span>
+    <button class="gw-head-toggle" role="switch" aria-checked="${s.gateway_enabled}" aria-label="${t("gw.pillLabel")}"
+      title="${t("gw.pillToggleTitle")}" click="actions.toggleGatewayMain()">
+      <span class="toggle${s.gateway_enabled ? " on" : ""}" aria-hidden="true"><span class="knob"></span></span>
+    </button>
+    ${running ? `<button class="icon-btn" title="${t("gw.copyTip")}" aria-label="${t("gw.copyTip")}"
+      click="actions.copyGwEndpoint('http://127.0.0.1:${gw.port}')">${ic("copy", 15)}</button>` : ""}
     <span class="chev${open ? " open" : ""}">${ic("chev", 15)}</span>
   </div>`;
   if (!open) return `<section class="gw-panel">${head}</section>`;
@@ -1365,26 +1351,26 @@ function gwPanelHtml(s) {
 // ── 滚动与焦点保持（P1-10）──────────────────────────────────────────────────
 
 function captureScroll() {
-  const list = $app.querySelector(".list");
-  if (!list || list.scrollTop === 0) return null;
-  const listTop = list.getBoundingClientRect().top;
-  for (const row of list.querySelectorAll(".row[data-id]")) {
-    if (row.getBoundingClientRect().bottom > listTop) {
-      return { id: row.dataset.id, offset: row.getBoundingClientRect().top - listTop, scrollTop: list.scrollTop };
+  const scroller = $app.querySelector(".main-scroll");
+  if (!scroller || scroller.scrollTop === 0) return null;
+  const top = scroller.getBoundingClientRect().top;
+  for (const row of scroller.querySelectorAll(".row[data-id]")) {
+    if (row.getBoundingClientRect().bottom > top) {
+      return { id: row.dataset.id, offset: row.getBoundingClientRect().top - top, scrollTop: scroller.scrollTop };
     }
   }
   return null;
 }
 function restoreScroll(cap) {
   if (!cap) return;
-  const list = $app.querySelector(".list");
-  if (!list) return;
-  const row = list.querySelector(`.row[data-id="${CSS.escape(cap.id)}"]`);
+  const scroller = $app.querySelector(".main-scroll");
+  if (!scroller) return;
+  const row = scroller.querySelector(`.row[data-id="${CSS.escape(cap.id)}"]`);
   if (row) {
-    const delta = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
-    list.scrollTop = delta - cap.offset;
+    const delta = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTop = delta - cap.offset;
   } else {
-    list.scrollTop = cap.scrollTop;
+    scroller.scrollTop = cap.scrollTop;
   }
 }
 
@@ -1469,13 +1455,16 @@ function render() {
     : t("m.signedInOther", { count: s.accounts.length });
   $app.innerHTML = `
     <header class="topbar" data-tauri-drag-region>
-      <div class="wordmark">Z·SWITCH Community${appVer ? ` <span class="ver">v${esc(appVer)}</span>` : ""}</div>
+      <div class="wordmark"><span class="wm-long">Z·SWITCH Community</span><span class="wm-short">Z·SWITCH</span>${appVer ? ` <span class="ver">v${esc(appVer)}</span>` : ""}</div>
       <div class="top-status${unsaved ? " unsaved" : ""}${dotCls === "off" ? " off" : ""}">
         <span class="status-dot ${dotCls}"></span>
         <span class="status-text">${esc(statusText)}</span>
       </div>
       <span class="acct-count">${esc(countText)}</span>
+      <button class="btn-ghost tb-gear topbar-gear has-ic" click="actions.openSettings()"
+        aria-label="${t("common.settings")}" title="${t("common.settings")}">${ic("sliders", 16)}</button>
     </header>
+    <div class="main-scroll">
     ${updateBanner()}
 
     <section class="toolbar">
@@ -1489,7 +1478,6 @@ function render() {
         <span class="toggle${s.keepalive.enabled ? " on" : ""}" aria-hidden="true"><span class="knob"></span></span>${t("k.label")}
       </button>` : ""}
       </div>
-      <span class="tb-sep" aria-hidden="true"></span>
       <div class="tb-group">
         ${claimableCount > 0
           ? `<button class="btn-ghost has-ic claim-all" click="actions.claimAll()" ${claimAllRunning || refreshClaim.running || autoClaimRunning ? "disabled" : ""}
@@ -1505,12 +1493,6 @@ function render() {
         <button class="btn-ghost has-ic" id="tb-more" aria-haspopup="menu" click="actions.toggleToolbarMenu('tb-more')"
           title="${t("tb.moreTitle")}">${ic("sliders", 15)} ${t("tb.more")}${refreshClaim.running ? ` <span class="tb-more-badge">${refreshClaim.done}/${refreshClaim.total}</span>` : ""}</button>
       </div>
-      <span class="tb-sep" aria-hidden="true"></span>
-      <div class="tb-group">
-        ${gatewayPill(s)}
-      </div>
-      <span class="tb-spacer"></span>
-      <button class="btn-ghost tb-gear has-ic" click="actions.openSettings()" aria-label="${t("common.settings")}" title="${t("common.settings")}">${ic("sliders", 16)}</button>
     </section>
 
     ${s.keepalive?.supported && (s.keepalive.enabled || s.keepalive.reason) ? `<div class="keepalive-status" role="status">
@@ -1544,7 +1526,8 @@ function render() {
         : t("m.count", { count: s.accounts.length })}</span>
     </div>
 
-    <main class="list">${listHtml}</main>
+      <main class="list">${listHtml}</main>
+    </div>
   `;
   restoreScroll(scrollCap);
 }
